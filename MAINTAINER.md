@@ -113,6 +113,8 @@ defaults to its filename), so renaming or removing it makes `release.sh` poll fo
 preflight gate and the same macOS and Linux test matrix. The ruleset requires a check
 named `Tests`, which an aggregate job reports only when every platform passed.
 
+Winston PR maintenance approves eligible pull requests, repairs failing **Pull Request** checks, and arms GitHub auto-merge. The operator runbook is **maintainer-tools** `docs/winston-pr-maintenance.md`. `mash-qa`, `mash-lint`, and `mash-pr` do not merge or fix CI.
+
 ### Required secrets
 
 | Secret | Used for |
