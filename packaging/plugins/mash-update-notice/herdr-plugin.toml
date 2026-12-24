@@ -8,7 +8,7 @@
 # manager to hand off to.
 id = "mash-update-notice"
 name = "Mash Update Notice"
-version = "0.2.0"
+version = "0.3.0"
 min_herdr_version = "0.9.0"
 description = "Tell the user, once per version, that a newer Mash is available"
 platforms = ["linux", "macos"]

@@ -32,11 +32,15 @@ installed="${MASH_UPDATE_INSTALLED:-}"
 candidate="${MASH_UPDATE_CANDIDATE:-}"
 status="${MASH_UPDATE_STATUS:-}"
 system="${MASH_UPDATE_SYSTEM:-}"
+# apt, rpm or aur on Linux. An empty source is a helper from before Fedora and
+# Arch were packaged, which only ever ran on Ubuntu.
+pm="${MASH_UPDATE_SOURCE:-}"
+command="${MASH_UPDATE_COMMAND:-sudo apt install --only-upgrade letsmash}"
 
 clear
 case "$status" in
 up-to-date)
-  if [ "$system" = Linux ]; then
+  if [ "$system" = Linux ] && [ "${pm:-apt}" = apt ]; then
     printf '%s' "$(mash_say plugin.mash-update-notice.pane.up-to-date-linux \
       $'\n  No newer Mash version found in the current APT metadata.\n\n  If package lists may be old, run sudo apt update.   (any key closes)')"
   else
@@ -70,9 +74,15 @@ apt-unavailable)
   ;;
 *)
   if [ -n "$candidate" ]; then
-    printf '%s' "$(mash_say plugin.mash-update-notice.pane.available-linux \
-      $'\n  Mash {candidate} is available (you have {installed}).\n\n  To upgrade, run:\n    sudo apt install --only-upgrade letsmash\n\n  Then restart Mash.   (any key closes)' \
-      "candidate=$candidate" "installed=${installed:-an older version}")"
+    if [ "${pm:-apt}" = apt ]; then
+      printf '%s' "$(mash_say plugin.mash-update-notice.pane.available-linux \
+        $'\n  Mash {candidate} is available (you have {installed}).\n\n  To upgrade, run:\n    sudo apt install --only-upgrade letsmash\n\n  Then restart Mash.   (any key closes)' \
+        "candidate=$candidate" "installed=${installed:-an older version}")"
+    else
+      printf '\n  Mash %s is available (you have %s).\n\n' "$candidate" "${installed:-an older version}"
+      printf '  To upgrade:\n    %s\n\n' "$command"
+      printf '  Then restart Mash.   (any key closes)'
+    fi
   fi
   ;;
 esac

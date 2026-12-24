@@ -75,13 +75,9 @@ placeholder) leaves every catalog byte-identical.
 
 Completeness is the gate, not review: translations ship unreviewed by design.
 
-**The release ships three artifacts.** `make release-*` creates the release as a
-**draft** and dispatches `release.yml` at that tag. It re-runs the gate and hands
-off to `artifacts.yml`, which builds macOS arm64, Linux amd64 and Linux arm64,
-attaches every file with one combined checksum manifest, attests the Debian
-packages, publishes both Linux packages to the signed APT repository, verifies
-the signed indices, and only then flips the draft public. A failed platform or
-APT publication leaves an unpublished draft.
+**Linux integration before release.** Run Actions → Artifacts on the candidate branch with the tag field **empty**. This builds real Ubuntu payloads, then tests Fedora 45 (amd64 and arm64) and Arch (amd64). It does not publish releases, attestations, APT indices or AUR recipes. Inspect all three package jobs and complete the desktop checklist before enabling the repository variable `MASH_EXTENDED_LINUX=true`. Leave it unset to keep the Fedora and Arch jobs out of tagged releases.
+
+A tagged run publishes the macOS DMG, both Ubuntu packages and payload archives with checksums. With extended Linux enabled, both RPMs and the Arch recipe archive must pass before publication. Only the Debian packages go to APT. The AUR upload runs after the release becomes public; missing credentials produce a warning and a job summary. The downloadable recipe remains available regardless of AUR status.
 
 Publishing a release by hand in the GitHub UI builds nothing: the build is
 dispatched by `scripts/release.sh`, not by the publish event.
@@ -102,7 +98,7 @@ dispatched by `scripts/release.sh`, not by the publish event.
 |---|---|---|
 | `push.yml` | push to `develop`, `master`, `release/**` | Runs `scripts/preflight.sh`, then the helper and packaging tests. `release.sh` waits on this run for the release branch before merging. |
 | `release.yml` | release published | Runs `scripts/preflight.sh <tag>` at that tag, then dispatches `artifacts.yml`. |
-| `artifacts.yml` | dispatched by `release.yml` | Builds `Mash.dmg` on `macos-26` and both `letsmash` packages on `ubuntu-24.04` and `ubuntu-24.04-arm`, verifies each, combines checksums, publishes the draft. |
+| `artifacts.yml` | manual without tag, or dispatched by `release.yml` with tag | Tests Linux integration or builds and publishes the tagged release as described above. |
 | `release.yml` | `workflow_dispatch` | Re-runs the gate at the tag, then dispatches `artifacts.yml`. |
 | `keepalive.yml` | schedule | Keeps the repo's scheduled workflows alive. |
 
@@ -126,6 +122,7 @@ Winston PR maintenance approves eligible pull requests, repairs failing **Pull R
 | `APPLE_APP_SPECIFIC_PASSWORD` | notarization |
 | `APPLE_TEAM_ID` | notarization, and the signing identity name |
 | `MASH_APT_DEPLOY_KEY` | private key of the `letsmash-repo` account, for APT publication |
+| `AUR_SSH_KEY` | optional: private key of the AUR account that maintains `letsmash-bin`; without it `publish-aur` skips |
 
 Variables, set on the repository:
 
@@ -134,6 +131,7 @@ Variables, set on the repository:
 | `MASH_APT_HOST` | `apt.letsma.sh` (the default when unset) |
 | `MASH_APT_USER` | `letsmash-repo` (the default when unset) |
 | `MASH_APT_KNOWN_HOSTS` | `apt.letsma.sh ssh-ed25519 <pinned-public-host-key>` |
+| `AUR_KNOWN_HOSTS` | `aur.archlinux.org ssh-ed25519 <pinned-public-host-key>`, required once `AUR_SSH_KEY` is set |
 
 No secret is needed to read `mash-programming-skills`: that repo is public, so
 CI clones it anonymously. It was made public only after its history was
@@ -166,7 +164,7 @@ On Ubuntu 24.04, natively:
 
 ```
 make package-linux          # or ./packaging/build-linux.sh
-make verify-linux DEB=dist/letsmash_0.1.0_amd64.deb
+make verify-linux PACKAGE=dist/letsmash_0.1.0_amd64.deb
 ```
 
 Needs the distro's GTK4/libadwaita development packages, `dpkg-dev`, `patchelf`,
@@ -178,13 +176,27 @@ and Go. The script fetches and checksum-verifies the pinned toolchains itself.
 cargo's caches. A cold build takes about fifteen minutes; a payload-only rebuild
 about four. `MASH_SKIP_GHOSTTY=1` reuses the previously built terminal frontend.
 
+The same run writes `dist/letsmash-<version>-linux-<arch>.tar.gz`: the tree the
+`.deb` installs, without Debian metadata or the APT keyring. Fedora and Arch
+repackage that payload rather than rebuilding it:
+
+```
+# On Fedora of the same architecture, with rpm-build:
+make package-rpm PAYLOAD=dist/letsmash-0.1.0-linux-amd64.tar.gz
+# Anywhere, then build and test on Arch (x86_64 only):
+make package-aur PAYLOAD=dist/letsmash-0.1.0-linux-amd64.tar.gz
+cd dist/aur && cp ../letsmash-0.1.0-linux-amd64.tar.gz . && makepkg -sf && makepkg --printsrcinfo >.SRCINFO
+```
+
+Pass `PACKAGE=path` to `make verify-linux` or `make session-smoke` (legacy `DEB` still works). Install dependencies on the target distribution, including Python 3 and binutils for the ELF audit. The CI lifecycle test uses two packaging revisions of the same real payload; also test a previous public release when available. Fedora checks published GitHub RPM assets, Arch checks the AUR RPC, and Ubuntu continues to read the APT cache.
+
 Ghostty's GTK frontend is built directly from the pinned fork. The fork owns
 GTK branding and the full-window terminal layout; the package applies no
 Ghostty source patches.
 
 ## The APT repository
 
-The Linux half ships two ways: the `.deb` attached to the release, for a first
+Ubuntu ships two ways: the `.deb` attached to the release, for a first
 install, and a signed APT repository at **`https://apt.letsma.sh/`**, which the
 package itself configures so later releases arrive through the ordinary system
 update. `artifacts.yml` publishes to it (`publish-apt`) after all assets are

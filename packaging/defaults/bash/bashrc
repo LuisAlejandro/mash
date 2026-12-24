@@ -15,6 +15,17 @@
 # macOS /bin/bash is 3.2, so this is the version floor: no [[ -v ]], no
 # associative arrays, no ${x^^}.
 
+# Fedora's bash has no SYS_BASHRC: its system file is /etc/bashrc, which a
+# user's ~/.bashrc normally sources -- and ~/.bashrc never runs here. Debian and
+# Arch already ran /etc/bash.bashrc. macOS is left alone, as it always was.
+case "$OSTYPE" in
+linux*)
+	if [ ! -r /etc/bash.bashrc ] && [ -r /etc/bashrc ]; then
+		. /etc/bashrc
+	fi
+	;;
+esac
+
 # MASH_BIN holds the bundle's program directories, in order (herdr-pane built
 # it, mash-shell augmented it). Prepending it AFTER the system rc has had its
 # turn is what keeps a bundled pi ahead of a Homebrew twin on PATH.

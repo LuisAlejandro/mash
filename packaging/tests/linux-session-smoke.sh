@@ -6,7 +6,7 @@
 # dbus-run-session provides the session bus notifications and portals ride on,
 # Xvfb provides an Xorg display, and weston --headless provides a Wayland one.
 #
-#   linux-session-smoke.sh <deb> [xorg|wayland]
+#   linux-session-smoke.sh <deb|rpm|pkg.tar.zst> [xorg|wayland]
 #
 # What it proves: the launcher seeds ~/.mash, the terminal reaches the display,
 # its GTK window has no template/panic errors, the isolated config preserves
@@ -18,7 +18,7 @@ set -uo pipefail
 deb="${1:-}"
 session="${2:-xorg}"
 [ -f "$deb" ] || {
-  printf 'usage: %s <deb> [xorg|wayland]\n' "$0" >&2
+  printf 'usage: %s <deb|rpm|pkg.tar.zst> [xorg|wayland]\n' "$0" >&2
   exit 2
 }
 
@@ -30,8 +30,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-dpkg-deb -x "$deb" "$tmp/root" || exit 2
-res="$tmp/root/opt/letsmash"
+# shellcheck source=linux-package-extract.sh
+. "$(cd "$(dirname "$0")" && pwd)/linux-package-extract.sh"
+if [ "${MASH_TEST_INSTALLED:-}" = 1 ]; then
+  res=/opt/letsmash
+else
+  mash_extract_package "$deb" "$tmp/root" || exit 2
+  res="$tmp/root/opt/letsmash"
+fi
 home="$tmp/home"
 mkdir -p "$home"
 
@@ -44,7 +50,7 @@ ok() { printf 'ok    %s\n' "$1"; }
 
 # Prerequisites are checked rather than assumed: a harness that silently runs
 # with no display would report a green matrix that proves nothing.
-for cmd in Xvfb xvfb-run dbus-run-session; do
+for cmd in Xvfb dbus-run-session; do
   command -v "$cmd" >/dev/null 2>&1 || {
     printf 'FAIL  %s is missing; the session harness cannot run\n' "$cmd" >&2
     exit 2
@@ -101,7 +107,10 @@ status=$?
 # is the healthy outcome here and a fast crash is not.
 case "$status" in
 0 | 124) ok "launcher ran under $session (exit $status)" ;;
-*) fail "launcher failed under $session (exit $status)" ;;
+*)
+  fail "launcher failed under $session (exit $status)"
+  head -20 "$launch_log" >&2
+  ;;
 esac
 
 data="$home/.mash"

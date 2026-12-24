@@ -91,6 +91,9 @@ class BuildScriptContractTest(unittest.TestCase):
         self.assertIn("linux-arm64", self.text)
         self.assertIn("only; this is", self.text)
 
+    def test_linux_build_avoids_runner_specific_instructions(self):
+        self.assertIn('"$zig" build -Dcpu=baseline', self.text)
+
     def test_ghostty_is_built_without_system_layer_shell(self):
         # Ubuntu 24.04 does not package gtk4-layer-shell, so Ghostty must build
         # its own copy; dropping this flag breaks the build on the baseline.
@@ -202,7 +205,7 @@ class HostUtilityDependsTest(unittest.TestCase):
 
     def test_every_host_utility_is_a_dependency(self):
         for package in ("git", "zoxide", "eza", "fzf", "fd-find", "bat",
-                        "ripgrep", "jq", "git-delta", "gopls", "shfmt"):
+                        "ripgrep", "jq", "git-delta", "gopls"):
             with self.subTest(package=package):
                 self.assertRegex(self.depends, rf"(^|[, ]){re.escape(package)}($|[, ])")
 
@@ -228,6 +231,12 @@ class HostUtilityDependsTest(unittest.TestCase):
         """noble ships no rust-analyzer package; depending on it would make
         letsmash uninstallable."""
         self.assertNotIn("rust-analyzer", self.depends)
+
+    def test_shfmt_is_a_pinned_download_not_a_dependency(self):
+        """Fedora 45 retired shfmt, so every Linux installs Mash's own pin."""
+        self.assertNotRegex(self.depends, r"(^|[, ])shfmt($|[, ])")
+        self.assertNotIn("'shfmt'", (LINUX / "arch" / "PKGBUILD.in").read_text())
+        self.assertNotRegex((LINUX / "rpm" / "letsmash.spec").read_text(), r"(?m)^Requires:.*shfmt")
 
     def test_renamed_commands_are_resolved_before_use(self):
         """Depending on fd-find and bat is not enough: Ubuntu installs them as
@@ -401,6 +410,132 @@ class RepositoryConfigurationTest(unittest.TestCase):
         self.assertIn("DEBIAN/$script", build)
         self.assertIn("sed \"s/@ARCH@/$debarch/g\"", build)
         self.assertIn("usr/share/keyrings/letsmash-archive-keyring.gpg", build)
+
+
+
+# Commands the payload runs rather than links. Every package format must bring
+# them, whatever the distribution calls the package.
+RUNTIME_COMMANDS = ("ca-certificates", "rsync", "xdg-utils", "wl-clipboard")
+
+
+class PayloadArchiveTest(unittest.TestCase):
+    """build-linux.sh writes the tree the RPM and the AUR recipe repackage."""
+
+    def setUp(self):
+        self.text = BUILD.read_text()
+
+    def test_payload_is_named_like_the_release_assets(self):
+        self.assertIn('payload="$root/dist/${pkgname}-${version}-linux-${debarch}.tar.gz"', self.text)
+
+    def test_payload_holds_no_debian_metadata(self):
+        self.assertIn("--exclude=./DEBIAN", self.text)
+        # The APT keyring is staged after the payload is written, so no other
+        # distribution receives Mash's APT trust anchor.
+        self.assertLess(self.text.index("gzip -n >\"$payload\""),
+                        self.text.index("usr/share/keyrings/letsmash-archive-keyring.gpg"))
+
+    def test_payload_is_root_owned_and_reproducible(self):
+        for flag in ("--sort=name", '--mtime="@$SOURCE_DATE_EPOCH"', "--owner=0",
+                     "--group=0", "--numeric-owner", "gzip -n"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, self.text)
+        self.assertLess(self.text.index("export SOURCE_DATE_EPOCH"), self.text.index("--sort=name"))
+
+
+class RpmSpecTest(unittest.TestCase):
+    def setUp(self):
+        self.spec = (LINUX / "rpm" / "letsmash.spec").read_text()
+        self.requires = re.findall(r"(?m)^Requires:\s+(\S+)", self.spec)
+
+    def test_name_version_and_payload_come_from_the_builder(self):
+        self.assertRegex(self.spec, rf"(?m)^Name:\s+{PACKAGE_NAME}$")
+        self.assertRegex(self.spec, r"(?m)^Version:\s+%\{mash_version\}$")
+        self.assertRegex(self.spec, r"(?m)^Source0:\s+%\{mash_payload\}$")
+        builder = (PACKAGING / "build-rpm.sh").read_text()
+        self.assertIn('--define "mash_version $version"', builder)
+        self.assertIn('--define "mash_payload $name"', builder)
+
+    def test_prebuilt_binaries_are_not_rewritten(self):
+        for macro in ("debug_package", "_build_id_links none", "__brp_strip ",
+                      "__brp_mangle_shebangs", "__brp_python_bytecompile"):
+            with self.subTest(macro=macro):
+                self.assertIn(f"%global {macro}", self.spec)
+
+    def test_automatic_elf_requirements_stay_enabled(self):
+        self.assertNotRegex(self.spec, r"(?im)^AutoReq(?:Prov)?:\s*(no|0)$")
+        self.assertIn("%global __provides_exclude_from ^/opt/letsmash/", self.spec)
+        for package in ("gtk4", "libadwaita", "curl") + RUNTIME_COMMANDS:
+            with self.subTest(package=package):
+                self.assertIn(package, self.requires)
+        self.assertRegex(self.spec, r"(?m)^Requires:\s+glibc >= 2\.39$")
+
+    def test_files_cover_the_payload(self):
+        for entry in ("/opt/letsmash", "%{_datadir}/applications/app.mash.Mash.desktop",
+                      "%{_datadir}/icons/hicolor/*/apps/app.mash.Mash.png",
+                      "%{_datadir}/fonts/truetype/meslo-lg-nerd-font"):
+            with self.subTest(entry=entry):
+                self.assertRegex(self.spec, rf"(?m)^{re.escape(entry)}$")
+
+    def test_no_scriptlets_and_no_repository(self):
+        for section in ("%post", "%preun", "%postun", "%pretrans", "%posttrans"):
+            with self.subTest(section=section):
+                self.assertNotRegex(self.spec, rf"(?m)^{section}\b")
+        self.assertNotIn("/etc/yum.repos.d", self.spec)
+
+    def test_rpm_asset_matches_the_update_notice(self):
+        builder = (PACKAGING / "build-rpm.sh").read_text()
+        self.assertIn('dest="$root/dist/letsmash-$version-linux-$debarch.rpm"', builder)
+        notice = (PACKAGING / "helpers" / "mash-update-notice").read_text()
+        self.assertIn("letsmash-$candidate-linux-$arch.rpm", notice)
+        self.assertIn("gh attestation verify", notice)
+
+
+class ArchRecipeTest(unittest.TestCase):
+    def setUp(self):
+        self.recipe = (LINUX / "arch" / "PKGBUILD.in").read_text()
+
+    def test_prebuilt_package_follows_the_aur_bin_convention(self):
+        self.assertRegex(self.recipe, r"(?m)^pkgname=letsmash-bin$")
+        self.assertRegex(self.recipe, r"(?m)^provides=\('letsmash'\)$")
+        self.assertRegex(self.recipe, r"(?m)^conflicts=\('letsmash'\)$")
+        self.assertRegex(self.recipe, r"(?m)^options=\('!strip' '!debug'\)$")
+
+    def test_source_is_the_released_payload_with_its_checksum(self):
+        self.assertIn('_payload="letsmash-${pkgver}-linux-amd64.tar.gz"', self.recipe)
+        self.assertIn("https://github.com/LuisAlejandro/mash/releases/download/${pkgver}/${_payload}",
+                      self.recipe)
+        self.assertRegex(self.recipe, r"(?m)^sha256sums=\('@SHA256@'\)$")
+        self.assertNotIn("SKIP", self.recipe)
+
+    def test_runtime_dependencies_match_the_deb(self):
+        for package in ("gtk4", "libadwaita", "alsa-lib", "vulkan-icd-loader", "curl", "'glibc>=2.39'") + RUNTIME_COMMANDS:
+            with self.subTest(package=package):
+                self.assertIn(package if package.startswith("'") else f"'{package}'", self.recipe)
+
+    def test_files_are_extracted_as_root_under_fakeroot(self):
+        # cp -a would record the builder's uid; bsdtar under fakeroot does not.
+        self.assertIn('noextract=("${_payload}")', self.recipe)
+        self.assertIn('bsdtar -xpf "${srcdir}/${_payload}" -C "${pkgdir}"', self.recipe)
+        self.assertNotRegex(self.recipe, r"(?m)^install=")
+
+    def test_render_fills_the_version_and_checksum(self):
+        import hashlib
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "letsmash-9.8.7-linux-amd64.tar.gz"
+            payload.write_bytes(b"payload")
+            subprocess.run([str(LINUX / "arch" / "render.sh"), str(payload), tmp],
+                           check=True, capture_output=True)
+            text = (Path(tmp) / "PKGBUILD").read_text()
+        self.assertIn("pkgver=9.8.7\n", text)
+        self.assertIn(f"sha256sums=('{hashlib.sha256(b'payload').hexdigest()}')", text)
+        self.assertNotIn("@", text.split("# Maintainer:")[1].split("\n", 1)[1])
+
+    def test_render_refuses_other_architectures(self):
+        result = subprocess.run([str(LINUX / "arch" / "render.sh"),
+                                 "letsmash-1.0.0-linux-arm64.tar.gz", "/nonexistent"],
+                                capture_output=True)
+        self.assertNotEqual(0, result.returncode)
 
 
 if __name__ == "__main__":

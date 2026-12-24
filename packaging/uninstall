@@ -23,7 +23,17 @@ Darwin)
   # manager's job. Only user-scoped leftovers are cleared here, and no GTK
   # caches are shared with other applications.
   rm -rf "$home/.cache/app.mash.Mash" 2>/dev/null || true
-  echo "Removed Mash user caches. Remove the package itself with: sudo apt remove letsmash"
+  # Name the command for whichever package manager owns the install.
+  if dpkg-query -W letsmash >/dev/null 2>&1; then
+    remove="sudo apt remove letsmash"
+  elif rpm -q letsmash >/dev/null 2>&1; then
+    remove="sudo dnf remove letsmash"
+  elif pacman -Q letsmash-bin >/dev/null 2>&1; then
+    remove="sudo pacman -R letsmash-bin"
+  else
+    remove="your package manager"
+  fi
+  echo "Removed Mash user caches. Remove the package itself with: $remove"
   ;;
 esac
 

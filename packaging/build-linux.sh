@@ -1,5 +1,11 @@
 #!/bin/bash
-# Build the Linux half of Mash: a staged FHS tree plus a letsmash .deb.
+# Build the Linux half of Mash: a staged FHS tree, the distro-neutral payload
+# archive made from it, and a letsmash .deb.
+#
+# The payload (dist/letsmash-<version>-linux-<arch>.tar.gz) is the same tree the
+# .deb installs, without Debian metadata. Fedora's RPM (packaging/build-rpm.sh)
+# and Arch's letsmash-bin (packaging/linux/arch) repackage it as-is, so every
+# distribution runs the exact binaries this script built and audited.
 #
 # Runs natively on the target: Ubuntu 24.04 x86_64 or arm64. Everything it
 # needs is in the distro plus the pinned Ghostty fork checkout; nothing is
@@ -125,7 +131,9 @@ mkdir -p "$product/bin" "$product/lib" "$work/npm-cache" "$work/pip-cache" "$sta
 # -fno-sys=gtk4-layer-shell because Ubuntu 24.04 does not package it, and the
 # flag makes Ghostty build its own copy into the prefix lib/.
 ghostty_commit="$(git -c safe.directory="$ghostty_src" -C "$ghostty_src" rev-parse HEAD 2>/dev/null || echo unknown)"
-ghostty_out_cache="$cache/ghostty-out/$target"
+# A release must not depend on runner CPU features (notably ARM SVE).
+# Keep old native-CPU outputs out of the incremental build path.
+ghostty_out_cache="$cache/ghostty-out/$target-baseline"
 echo "building Ghostty GTK from $ghostty_src @ ${ghostty_commit:0:9}"
 
 if [ "${MASH_SKIP_GHOSTTY:-0}" = "1" ] && [ -d "$ghostty_out_cache" ]; then
@@ -143,7 +151,7 @@ else
   (
     cd "$ghostty_src"
     PATH="$(dirname "$zig"):$PATH" \
-      "$zig" build -Doptimize=ReleaseFast -fno-sys=gtk4-layer-shell -p "$product" \
+      "$zig" build -Dcpu=baseline -Doptimize=ReleaseFast -fno-sys=gtk4-layer-shell -p "$product" \
       --cache-dir "$cache/zig/$target/local" \
       --global-cache-dir "$cache/zig/$target/global"
   ) || {
@@ -322,6 +330,19 @@ if grep -rIlF -e "$work" "$product" 2>/dev/null | grep -q .; then
   grep -rIlF -e "$work" "$product" 2>/dev/null | head -3 >&2
   exit 1
 fi
+# Clamp every timestamp to the last commit, for the payload and the .deb alike.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date -u -d "$(git -c safe.directory="$root" -C "$root" log -1 --format=%cI 2>/dev/null || date -u +%FT%TZ)" +%s)}"
+
+# --- distro-neutral payload ------------------------------------------------
+# Everything outside DEBIAN/, owned by root, sorted and clamped, so the RPM and
+# the AUR recipe install the same file set as the .deb. The archive keeps the
+# .deb's release-asset arch names (amd64, arm64); each recipe maps its own.
+payload="$root/dist/${pkgname}-${version}-linux-${debarch}.tar.gz"
+rm -f "$payload"
+tar -C "$stage" --exclude=./DEBIAN --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
+  --owner=0 --group=0 --numeric-owner -cf - . | gzip -n >"$payload"
+echo "built $payload"
+
 # Dependencies are derived from the binary rather than guessed, so a library the
 # linker actually needs cannot be missing from the package's Depends.
 shlibdeps_dir="$work/shlibdeps"
@@ -358,9 +379,10 @@ installed_kb="$(du -sk --exclude=DEBIAN "$stage" | awk '{print $1}')"
 #              program under the right name.
 # packaging/tests/test_linux_package.py pins these three to their binaries.
 #
-# rust-analyzer is deliberately absent: noble ships no such package. It stays a
-# tool the user provides, and setup reports it missing rather than failing.
-host_utilities="git, zoxide, eza, fzf, fd-find, bat, ripgrep, jq, git-delta, gopls, shfmt"
+# rust-analyzer and shfmt are deliberately absent: noble ships no rust-analyzer
+# and Fedora no longer ships shfmt, so on every Linux both are pinned downloads
+# setup installs into ~/.mash (packaging/assets.json).
+host_utilities="git, zoxide, eza, fzf, fd-find, bat, ripgrep, jq, git-delta, gopls"
 # Mash's own text and the agent's replies arrive in 15 languages, four of which
 # need glyphs Ubuntu does not install by default: ja, ko and zh-CN (Noto CJK)
 # and th (Thai). Ghostty already asks fontconfig for a fallback per missing
@@ -404,8 +426,6 @@ install -D -m 644 "$keyring" "$stage/usr/share/keyrings/letsmash-archive-keyring
 # guaranteed byte-identical across a cold Zig cache, because Zig reuses its
 # global cache and emits different (equivalent) machine code -- so release
 # verification compares the payload manifest, not a checksum of the build.
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date -u -d "$(git -c safe.directory="$root" -C "$root" log -1 --format=%cI 2>/dev/null || date -u +%FT%TZ)" +%s)}"
-
 rm -f "$dest"
 dpkg-deb --build --root-owner-group "$stage" "$dest" >/dev/null
 echo "built $dest"

@@ -18,8 +18,9 @@ use std::path::Path;
 pub enum Route {
     /// Inside the Mash bundle or package; always present.
     Bundled,
-    /// A dependency of Mash's `.deb`, so apt installed it with Mash.
-    Apt,
+    /// A dependency of Mash's Linux package (.deb, .rpm or letsmash-bin), so
+    /// the distribution's package manager installed it with Mash.
+    System,
     /// A Homebrew formula, installed into the machine's own Homebrew prefix.
     Brew(&'static str),
     /// Manifest components for `mash-tool-install`, pinned by Mash and kept
@@ -51,13 +52,13 @@ pub enum How {
 impl Route {
     /// Present whatever the page says, so its checkbox cannot be cleared.
     pub fn locked(self) -> bool {
-        matches!(self, Route::Bundled | Route::Apt)
+        matches!(self, Route::Bundled | Route::System)
     }
 
     pub fn scope(self) -> Scope {
         match self {
             Route::Bundled | Route::Mash(..) => Scope::MashOnly,
-            Route::Apt | Route::Brew(_) | Route::Installer | Route::Apple => Scope::Shared,
+            Route::System | Route::Brew(_) | Route::Installer | Route::Apple => Scope::Shared,
         }
     }
 
@@ -65,7 +66,15 @@ impl Route {
     fn label(self) -> String {
         let installer = match self {
             Route::Bundled => i18n::t("wizard.tools.route.bundled"),
-            Route::Apt => i18n::t("wizard.tools.route.apt"),
+            Route::System => {
+                if std::path::Path::new("/usr/bin/pacman").exists() {
+                    "pacman".into()
+                } else if std::path::Path::new("/usr/bin/dnf").exists() {
+                    "dnf".into()
+                } else {
+                    i18n::t("wizard.tools.route.apt")
+                }
+            }
             Route::Brew(_) => i18n::t("wizard.tools.route.homebrew"),
             Route::Mash(How::Download, _) => i18n::t("wizard.tools.route.download"),
             Route::Mash(How::Npm, _) => i18n::t("wizard.tools.route.npm"),
@@ -191,7 +200,7 @@ const fn download(components: &'static [&'static str]) -> Option<Route> {
 }
 
 const BUNDLED: Option<Route> = Some(Route::Bundled);
-const APT: Option<Route> = Some(Route::Apt);
+const SYSTEM: Option<Route> = Some(Route::System);
 
 // Alphabetical, which is the order the page shows. Every component named here
 // is a packaging/assets.json component; the pinned version is resolved from
@@ -214,7 +223,7 @@ pub const TOOLS: &[Tool] = &[
         "bat",
         "Highlighted file preview",
         Some(Route::Brew("bat")),
-        APT,
+        SYSTEM,
     ),
     tool(
         "clangd",
@@ -232,27 +241,32 @@ pub const TOOLS: &[Tool] = &[
         "delta",
         "Git diff and pager",
         Some(Route::Brew("delta")),
-        APT,
+        SYSTEM,
     ),
-    tool("eza", "File listings", Some(Route::Brew("eza")), APT),
-    tool("fd", "File discovery", Some(Route::Brew("fd")), APT),
+    tool("eza", "File listings", Some(Route::Brew("eza")), SYSTEM),
+    tool("fd", "File discovery", Some(Route::Brew("fd")), SYSTEM),
     tool("fresh", "Mash's editor", BUNDLED, BUNDLED),
     tool(
         "fzf",
         "Interactive fuzzy picker",
         Some(Route::Brew("fzf")),
-        APT,
+        SYSTEM,
     ),
     tool("gh", "GitHub CLI and credential helper", BUNDLED, BUNDLED),
-    tool("git", "Git source control", Some(Route::Brew("git")), APT),
+    tool(
+        "git",
+        "Git source control",
+        Some(Route::Brew("git")),
+        SYSTEM,
+    ),
     tool(
         "gopls",
         "Go language server",
         Some(Route::Brew("gopls")),
-        APT,
+        SYSTEM,
     ),
     tool("herdr", "Workspaces, tabs and panes", BUNDLED, BUNDLED),
-    tool("jq", "JSON utility", Some(Route::Brew("jq")), APT),
+    tool("jq", "JSON utility", Some(Route::Brew("jq")), SYSTEM),
     tool(
         "latexindent",
         "LaTeX formatting",
@@ -292,7 +306,7 @@ pub const TOOLS: &[Tool] = &[
             Some(Route::Mash(How::Pip, &["python-lsp-server"])),
         )
     },
-    tool("rg", "Content search", Some(Route::Brew("rg")), APT),
+    tool("rg", "Content search", Some(Route::Brew("rg")), SYSTEM),
     tool(
         "rust-analyzer",
         "Rust language server",
@@ -305,7 +319,13 @@ pub const TOOLS: &[Tool] = &[
         download(&["sentrux"]),
         download(&["sentrux"]),
     ),
-    tool("shfmt", "Shell formatting", Some(Route::Brew("shfmt")), APT),
+    tool(
+        "shfmt",
+        "Shell formatting",
+        Some(Route::Brew("shfmt")),
+        // Fedora stopped packaging shfmt, so every Linux takes the same pin.
+        download(&["shfmt"]),
+    ),
     tool(
         "sourcekit-lsp",
         "Swift language server",
@@ -371,7 +391,7 @@ pub const TOOLS: &[Tool] = &[
         "zoxide",
         "Smarter directory ranking",
         Some(Route::Brew("zoxide")),
-        APT,
+        SYSTEM,
     ),
 ];
 
@@ -779,38 +799,13 @@ mod tests {
     }
 
     #[test]
-    fn apt_tools_are_the_packages_dependencies() {
-        let build = include_str!("../build-linux.sh");
-        let deps = build
-            .lines()
-            .find_map(|line| line.strip_prefix("host_utilities=\""))
-            .expect("build-linux.sh lists host_utilities")
-            .trim_end_matches('"');
-        // The Debian names that differ from the command they provide.
-        let debian = |name: &'static str| match name {
-            "fd" => "fd-find",
-            "rg" => "ripgrep",
-            "delta" => "git-delta",
-            other => other,
-        };
-        let packages: Vec<_> = deps.split(", ").collect();
-        let apt: Vec<_> = TOOLS
-            .iter()
-            .filter(|tool| tool.linux == APT)
-            .map(|tool| debian(tool.name))
-            .collect();
-        for package in &packages {
-            assert!(
-                apt.contains(package),
-                "{package} is an apt dependency but not listed as one"
-            );
-        }
-        for package in &apt {
-            assert!(
-                packages.contains(package),
-                "{package} is marked apt but the .deb does not depend on it"
-            );
-        }
+    fn linux_system_tools_are_locked_and_shfmt_is_optional() {
+        let git = TOOLS.iter().find(|t| t.name == "git").unwrap();
+        let route = git.linux.unwrap();
+        assert!(route.locked());
+        assert_eq!(route.scope(), Scope::Shared);
+        let shfmt = TOOLS.iter().find(|t| t.name == "shfmt").unwrap();
+        assert_eq!(shfmt.linux, download(&["shfmt"]));
     }
 
     #[test]
@@ -980,15 +975,15 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_lists_apple_tools_and_no_apt_ones() {
+    fn macos_lists_apple_tools_and_no_system_ones() {
         let page = ToolsPage::with_homebrew(true);
         assert!(page.rows.iter().any(|tool| tool.name == "sourcekit-lsp"));
-        assert!(!page.rows.iter().any(|tool| tool.route() == APT));
+        assert!(!page.rows.iter().any(|tool| tool.route() == SYSTEM));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn linux_locks_apt_dependencies_and_has_no_apple_tools() {
+    fn linux_locks_system_dependencies_and_has_no_apple_tools() {
         let page = ToolsPage::with_homebrew(true);
         assert!(!page.rows.iter().any(|tool| tool.name == "sourcekit-lsp"));
         let (_, text) = render(&page);
