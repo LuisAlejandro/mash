@@ -622,7 +622,8 @@ description = "Session search"
 width = "70%"
 height = "70%"
 
-# Run an update check against the current APT metadata.
+# Check for updates: the APT metadata for the .deb, GitHub releases for the
+# Fedora RPM and Arch's letsmash-bin.
 [[keys.command]]
 key = "ctrl+alt+shift+u"
 type = "shell"

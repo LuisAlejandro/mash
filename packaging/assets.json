@@ -53,6 +53,7 @@
     "marksman",
     "texlab",
     "latexindent",
+    "shfmt",
     "bash-language-server",
     "typescript-language-server",
     "yaml-language-server",
@@ -581,9 +582,27 @@
       "package": "typebox"
     },
     "shfmt": {
-      "referenceVersion": "3.14.1",
-      "strategy": "package",
-      "install": "user"
+      "version": "3.14.1",
+      "strategy": "binary",
+      "install": "user",
+      "targets": [
+        "linux-amd64",
+        "linux-arm64"
+      ],
+      "artifacts": {
+        "linux-amd64": {
+          "url": "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64",
+          "sha256": "76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf",
+          "archive": "raw",
+          "member": "shfmt_v3.14.1_linux_amd64"
+        },
+        "linux-arm64": {
+          "url": "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_arm64",
+          "sha256": "5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489",
+          "archive": "raw",
+          "member": "shfmt_v3.14.1_linux_arm64"
+        }
+      }
     },
     "prettier": {
       "version": "3.9.9",

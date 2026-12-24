@@ -6,11 +6,15 @@ installed="${MASH_UPDATE_INSTALLED:-}"
 candidate="${MASH_UPDATE_CANDIDATE:-}"
 status="${MASH_UPDATE_STATUS:-}"
 system="${MASH_UPDATE_SYSTEM:-}"
+# apt, rpm or aur on Linux. An empty source is a helper from before Fedora and
+# Arch were packaged, which only ever ran on Ubuntu.
+pm="${MASH_UPDATE_SOURCE:-}"
+command="${MASH_UPDATE_COMMAND:-sudo apt install --only-upgrade letsmash}"
 
 clear
 case "$status" in
 up-to-date)
-  if [ "$system" = Linux ]; then
+  if [ "$system" = Linux ] && [ "${pm:-apt}" = apt ]; then
     printf '\n  No newer Mash version found in the current APT metadata.\n\n'
     printf '  If package lists may be old, run sudo apt update.   (any key closes)'
   else
@@ -39,7 +43,7 @@ apt-unavailable)
 *)
   if [ -n "$candidate" ]; then
     printf '\n  Mash %s is available (you have %s).\n\n' "$candidate" "${installed:-an older version}"
-    printf '  To upgrade, run:\n    sudo apt install --only-upgrade letsmash\n\n'
+    printf '  To upgrade:\n    %s\n\n' "$command"
     printf '  Then restart Mash.   (any key closes)'
   fi
   ;;

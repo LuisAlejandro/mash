@@ -6,10 +6,11 @@
 # Started in the background by herdr-pane for every window. Where the next
 # version comes from is the only thing that differs by platform:
 #
-#   Linux  the APT cache Ubuntu already refreshes on its own. Nothing here
-#          touches the network or writes package state, so a user who removed
-#          the letsmash source simply has no candidate and never sees a notice.
-#          Installing is apt's job; the notice is read-only.
+#   Linux  whichever package manager owns the install. A .deb asks the APT
+#          cache Ubuntu already refreshes on its own: nothing touches the
+#          network or writes package state, so a user who removed the letsmash
+#          source simply has no candidate. Fedora checks GitHub assets and Arch
+#          checks the AUR recipe, both under the daily limit. No automatic installs.
 #   macOS  the GitHub releases API, at most once every 24 hours. There is no
 #          package manager to delegate to, so the notice is interactive and
 #          Mash installs the release itself.
@@ -68,25 +69,53 @@ mash_write() { # mash_write FILE VALUE -- replace a one-line state file
   printf '%s\n' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
-# --- Linux: the local APT cache ------------------------------------------------
-# Sets installed/candidate, or returns 1 when no notice is due. Reads only.
-mash_linux_candidate() {
-  # The Candidate: label is localized, and the installed version must be
-  # exactly what dpkg reports, so parse in the C locale.
+# --- Linux: the package that owns this install ---------------------------------
+# Sets pm (apt, rpm or aur), installed and upgrade, or returns 1 when no package
+# owns the install (a staged build). Reads only. dpkg is asked first because an
+# Ubuntu machine may carry an unrelated rpm binary, never the reverse.
+mash_linux_package() {
+  # The installed version must be exactly what the package database reports,
+  # and apt-cache's Candidate: label is localized, so parse in the C locale.
   export LC_ALL=C
-  installed="$(dpkg-query -W -f='${Version}' letsmash 2>/dev/null)" || return 1
+  if installed="$(dpkg-query -W -f='${Version}' letsmash 2>/dev/null)" && [ -n "$installed" ]; then
+    pm=apt
+    upgrade="sudo apt install --only-upgrade letsmash"
+  elif installed="$(rpm -q --qf '%{VERSION}' letsmash 2>/dev/null)" && [ -n "$installed" ]; then
+    pm=rpm
+  elif installed="$(pacman -Q letsmash-bin 2>/dev/null)" && [ -n "$installed" ]; then
+    installed="${installed#* }"
+    pm=aur
+    upgrade="Rebuild letsmash-bin from the AUR or use your AUR helper."
+  else
+    installed=""
+    return 1
+  fi
+}
+
+# The release asset a Fedora user upgrades to, named like the .deb assets.
+mash_rpm_upgrade() {
+  local file="letsmash-$candidate-linux-$arch.rpm"
+  upgrade="gh release download $candidate -R LuisAlejandro/mash -p $file && gh attestation verify $file -R LuisAlejandro/mash && sudo dnf install ./$file"
+}
+
+# Sets candidate from the local APT cache, or returns 1 when no notice is due.
+mash_apt_candidate() {
   candidate="$(apt-cache policy letsmash 2>/dev/null | sed -n 's/^ *Candidate: *//p' | head -n 1)"
   [ -n "$installed" ] && [ -n "$candidate" ] && [ "$candidate" != "(none)" ] || return 1
   check_ok=1
   dpkg --compare-versions "$candidate" gt "$installed" 2>/dev/null
 }
 
-# --- macOS: the GitHub releases API --------------------------------------------
+# --- Rate-limited checks: GitHub releases or AUR RPC -------------------------
+# Prefer the bundle's own interpreter: Arch does not install python3 by default.
+py="python3"
+[ -x "$res/bin/python3" ] && py="$res/bin/python3"
+
 # dpkg is not on macOS, so ordering is decided on the dotted integers Mash
 # actually uses. Anything that does not parse that way is "not newer", so a
 # surprising tag can never trigger an update.
 mash_version_gt() {
-  python3 - "$1" "$2" <<'PY' 2>/dev/null
+  "$py" - "$1" "$2" <<'PY' 2>/dev/null
 import re
 import sys
 
@@ -113,8 +142,10 @@ mash_read_line() {
   printf '%s' "$value"
 }
 
-mash_macos_candidate() {
-  installed="${runtime_version:-$(mash_read_line "$res/VERSION")}"
+# Check the installed distribution channel at most once a day unless the
+# user asked. Keeps an installed version the caller already resolved.
+mash_remote_candidate() {
+  [ -n "$installed" ] || installed="${runtime_version:-$(mash_read_line "$res/VERSION")}"
   [ -n "$installed" ] || return 1
   # One request a day, whatever the user does with windows. The lock is already
   # held, so two launches cannot both decide the window has expired.
@@ -125,24 +156,38 @@ mash_macos_candidate() {
   '' | *[!0-9]*) last=0 ;;
   esac
   if [ "$manual" != 1 ] && [ "$((now - last))" -lt 86400 ]; then
-    mash_log "macos: next check in $((86400 - (now - last)))s"
+    mash_log "$gh_tag: next check in $((86400 - (now - last)))s"
     return 1
   fi
   mash_write "$checked" "$now"
-  local body
+  local body url=https://api.github.com/repos/LuisAlejandro/mash/releases/latest
+  [ "$pm" != aur ] || url='https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=letsmash-bin'
   if ! body="$(curl -fsSL --max-time 10 \
     -H 'Accept: application/vnd.github+json' \
-    https://api.github.com/repos/LuisAlejandro/mash/releases/latest 2>/dev/null)"; then
-    mash_log "macos: release check failed"
+    "$url" 2>/dev/null)"; then
+    mash_log "$gh_tag: release check failed"
     return 1
   fi
-  candidate="$(printf '%s' "$body" | python3 -c 'import json,sys
-try:
-    print(json.load(sys.stdin).get("tag_name", "").strip().lstrip("vV"))
-except Exception:
-    pass' 2>/dev/null)"
+  candidate="$(printf '%s' "$body" | "$py" -c 'import json,sys
+release = json.load(sys.stdin)
+if sys.argv[1] == "aur":
+    for item in release.get("results", []):
+        if item.get("Name") == "letsmash-bin":
+            print(item["Version"])
+else:
+    tag = release.get("tag_name", "").strip().lstrip("vV")
+    if sys.argv[1] != "rpm" or any(a.get("name") == f"letsmash-{tag}-linux-{sys.argv[2]}.rpm" for a in release.get("assets", [])):
+        print(tag)' "$pm" "$arch" 2>/dev/null)"
+  if [ "$pm" = aur ]; then
+    [[ "$candidate" =~ ^([0-9]+:)?[0-9]+[.][0-9]+[.][0-9]+-[0-9]+([.][0-9]+)?$ ]] || return 1
+    local order
+    order="$(vercmp "$candidate" "$installed")" || return 1
+    check_ok=1
+    [ "$order" -gt 0 ]
+    return
+  fi
   if [ -z "$candidate" ] || [[ ! "$candidate" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
-    mash_log "macos: release tag '$candidate' is not a Mash version"
+    mash_log "$gh_tag: release tag '$candidate' is not a Mash version"
     return 1
   fi
   check_ok=1
@@ -170,13 +215,13 @@ mash_macos_app() {
 }
 
 mash_show_notice() {
-  local title body command herdr
+  local title body herdr
   if [ "$manual_status" = up-to-date ]; then
     title="Mash is up to date"
-    if [ "$system" = Darwin ]; then
-      body="Everything is up to date. Mash $installed is current."
-    else
+    if [ "$pm" = apt ]; then
       body="No newer Mash version found in the current APT metadata."
+    else
+      body="Everything is up to date. Mash $installed is current."
     fi
   elif [ "$manual_status" = restart-required ]; then
     title="Mash restart required"
@@ -197,9 +242,8 @@ mash_show_notice() {
     title="Mash $candidate is available"
     body="You have $installed. Open Mash to update."
   else
-    command="sudo apt install --only-upgrade letsmash"
     title="Mash $candidate is available"
-    body="You have $installed. To upgrade, run: $command"
+    body="You have $installed. $upgrade"
   fi
 
   # Desktop notification. On Linux notify-send (libnotify-bin) is not
@@ -225,7 +269,10 @@ mash_show_notice() {
   done
   sleep 2
   local width=56 height=9
-  if [ "$entrypoint" = update ]; then
+  if [ "$pm" = rpm ]; then
+    width=80
+    height=14
+  elif [ "$entrypoint" = update ]; then
     width=64
     height=16
   fi
@@ -237,7 +284,9 @@ mash_show_notice() {
     --env "MASH_UPDATE_APP=$app" \
     --env "MASH_UPDATE_DATA=$d" \
     --env "MASH_UPDATE_STATUS=$manual_status" \
-    --env "MASH_UPDATE_SYSTEM=$system" >/dev/null 2>&1 || true
+    --env "MASH_UPDATE_SYSTEM=$system" \
+    --env "MASH_UPDATE_SOURCE=$pm" \
+    --env "MASH_UPDATE_COMMAND=$upgrade" >/dev/null 2>&1 || true
 }
 
 # --- decide --------------------------------------------------------------------
@@ -248,6 +297,12 @@ can_apply=0
 check_ok=0
 manual_status=""
 entrypoint=notice
+pm=""
+upgrade=""
+gh_tag=macos
+arch=amd64
+# Whether this process holds the announcement lock already.
+held=0
 
 # The native executable exports its captured version. Never substitute mutable
 # on-disk metadata when a runtime identity is available.
@@ -358,21 +413,47 @@ fi
 
 case "$system" in
 Linux)
-  if ! mash_linux_candidate; then
-    mash_log "linux: no newer candidate (installed=${installed:-none} candidate=${candidate:-none})"
-    [ "$manual" = 1 ] || exit 0
-    if [ "$check_ok" = 1 ]; then
-      manual_status=up-to-date
-    else
-      manual_status=apt-unavailable
+  mash_linux_package || pm=""
+  case "$pm" in
+  rpm | aur)
+    gh_tag="$pm"
+    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; esac
+    # The rate-limit window is read and written under the lock, as on macOS.
+    mash_take_lock || exit 0
+    held=1
+    if ! mash_remote_candidate; then
+      mash_log "$pm: no newer release (installed=${installed:-none} candidate=${candidate:-none})"
+      [ "$manual" = 1 ] || {
+        rm -rf "$lock"
+        exit 0
+      }
+      if [ "$check_ok" = 1 ]; then
+        manual_status=up-to-date
+      else
+        manual_status=check-unavailable
+      fi
     fi
-  fi
+    if [ "$pm" = rpm ] && [ -z "$manual_status" ]; then mash_rpm_upgrade; fi
+    ;;
+  *)
+    if [ -z "$pm" ] || ! mash_apt_candidate; then
+      mash_log "linux: no newer candidate (installed=${installed:-none} candidate=${candidate:-none})"
+      [ "$manual" = 1 ] || exit 0
+      if [ "$check_ok" = 1 ]; then
+        manual_status=up-to-date
+      else
+        manual_status=apt-unavailable
+      fi
+    fi
+    ;;
+  esac
   ;;
 Darwin)
   entrypoint=update
   # The lock is taken early here: the rate-limit window is read and written
   # inside it, so concurrent windows make one request between them.
   mash_take_lock || exit 0
+  held=1
   # A failed attempt is eligible again on the next launch, without making a
   # second GitHub request inside the 24-hour check window.
   installed="${runtime_version:-$(mash_read_line "$res/VERSION")}"
@@ -390,7 +471,7 @@ Darwin)
   rm -f "$state/update-retry"
   if [ -n "$retry" ] && mash_version_gt "$retry" "$installed"; then
     candidate="$retry"
-  elif ! mash_macos_candidate; then
+  elif ! mash_remote_candidate; then
     if [ "$manual" != 1 ]; then
       rm -rf "$lock"
       exit 0
@@ -408,15 +489,15 @@ esac
 
 if [ -n "$manual_status" ]; then
   mash_log "manual check: $manual_status (running ${installed:-unknown})"
-  [ "$system" != Darwin ] || rm -rf "$lock"
+  [ "$held" != 1 ] || rm -rf "$lock"
   entrypoint=notice
   mash_show_notice
   exit 0
 fi
 
 # --- claim ---------------------------------------------------------------------
-# Linux has not taken the lock yet; macOS already holds it.
-if [ "$system" != Darwin ]; then
+# APT has not taken the lock yet; the GitHub checks already hold it.
+if [ "$held" != 1 ]; then
   mash_take_lock || exit 0
 fi
 if [ "$manual" != 1 ] && [ "$(cat "$record" 2>/dev/null)" = "$candidate" ]; then

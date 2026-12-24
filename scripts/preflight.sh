@@ -147,6 +147,13 @@ files=(
     packaging/linux/app.desktop.in
     packaging/linux/render-icons.py
     packaging/tests/verify-linux-installed.sh
+    packaging/tests/linux-package-extract.sh
+    packaging/tests/linux-elf.py
+    packaging/tests/linux-lifecycle.sh
+    packaging/build-rpm.sh
+    packaging/linux/rpm/letsmash.spec
+    packaging/linux/arch/PKGBUILD.in
+    packaging/linux/arch/render.sh
     .gitchangelog.rc
     .gitchangelog.tpl
 )

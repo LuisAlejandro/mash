@@ -1,7 +1,6 @@
 #!/bin/bash
 # The update notice: one popup and one desktop notification per newer version.
-# Linux decides from the local APT cache; macOS asks the GitHub releases API at
-# most once a day. Both share the claim-before-showing rule.
+# Ubuntu reads APT; GitHub releases and AUR checks are rate limited. Both share the claim-before-showing rule.
 #
 # Every tool the helper calls is a stub on a PATH that holds nothing else, so
 # the real dpkg, apt-cache, curl, notify-send or herdr of the machine running
@@ -49,7 +48,11 @@ stub() { # stub NAME BODY -- a fake tool on the isolated PATH
   printf '#!/bin/bash\n%s\n' "$2" >"$fake/$1"
   chmod +x "$fake/$1"
 }
-stub uname 'echo "${FAKE_UNAME:-Linux}"'
+stub uname '[ "${1:-}" = -m ] && { echo "${FAKE_MACHINE:-x86_64}"; exit 0; }
+echo "${FAKE_UNAME:-Linux}"'
+# Fedora and Arch: a package database that owns letsmash only when asked to.
+stub rpm '[ -n "${FAKE_RPM:-}" ] || { echo "package letsmash is not installed"; exit 1; }; printf %s "$FAKE_RPM"'
+stub pacman '[ -n "${FAKE_PACMAN:-}" ] || { echo "error: package not found" >&2; exit 1; }; printf "letsmash-bin %s\n" "$FAKE_PACMAN"'
 stub sleep ':'
 stub dpkg-query '[ -n "${FAKE_INSTALLED:-}" ] || exit 1; printf %s "$FAKE_INSTALLED"'
 stub apt-cache 'printf "letsmash:\n  Installed: %s\n  Candidate: %s\n" "${FAKE_INSTALLED:-(none)}" "${FAKE_CANDIDATE:-}"'
@@ -59,7 +62,11 @@ stub dpkg '[ "$1" = --compare-versions ] && [ "$3" = gt ] || exit 2
 # One release payload, shaped like the GitHub API's.
 stub curl 'echo "curl $*" >>"$CALLS"
 [ -n "${FAKE_CURL_RC:-}" ] && exit "$FAKE_CURL_RC" 2>/dev/null
-printf "{\"tag_name\": \"%s\", \"name\": \"Release\"}\n" "${FAKE_RELEASE-0.2.0}"'
+case "$*" in
+*aur.archlinux.org*) printf "{\"results\":[{\"Name\":\"letsmash-bin\",\"Version\":\"%s\"}]}" "$FAKE_AUR" ;;
+*) printf "{\"tag_name\":\"%s\",\"assets\":[{\"name\":\"letsmash-%s-linux-%s.rpm\"}]}" "${FAKE_RELEASE-0.2.0}" "${FAKE_RELEASE-0.2.0}" "${FAKE_ARCH-amd64}" ;;
+esac'
+stub vercmp 'echo "vercmp $*" >>"$CALLS"; if [ "$1" = "$2" ]; then echo 0; else echo 1; fi'
 stub notify-send 'echo "notify $*" >>"$CALLS"'
 stub clear ':'
 stub gdbus 'echo "gdbus $*" >>"$CALLS"; exit "${FAKE_GDBUS_RC:-0}"'
@@ -173,6 +180,59 @@ echo 999999 >"$data/local/state/update-notice.lock/pid"
 run FAKE_INSTALLED=0.1.1 FAKE_CANDIDATE=0.2.0
 check "a stale lock does not block the notice" test "$(count popup)" = 1
 check "the lock is released afterwards" test ! -e "$data/local/state/update-notice.lock"
+
+# --- Fedora: the RPM has no repository, so GitHub decides ----------------------
+fresh rpm-newer
+run FAKE_RPM=0.1.1 FAKE_RELEASE=0.2.0 FAKE_MACHINE=aarch64 FAKE_ARCH=arm64
+check "an RPM install asks the releases API once" test "$(count curl)" = 1
+check "an RPM notice never offers the APT command" sh -c '! grep -q "apt install" "$1"' _ "$calls"
+check "an RPM install records the release" grep -qx 0.2.0 "$data/local/state/update-notice"
+check "the RPM notice names the dnf command for its architecture" \
+  grep -q 'notify .*gh attestation verify letsmash-0.2.0-linux-arm64.rpm .*&& sudo dnf install' "$calls"
+check "the RPM popup is the read-only notice and knows its source" \
+  grep -q 'entrypoint notice .*MASH_UPDATE_SOURCE=rpm' "$calls"
+check "the lock is released after an RPM announcement" test ! -e "$data/local/state/update-notice.lock"
+: >"$calls"
+run FAKE_RPM=0.1.1 FAKE_RELEASE=0.3.0
+check "an RPM install is rate limited like macOS" test "$(count curl)" = 0
+check "the rate-limited window is logged" \
+  grep -q 'rpm: next check in [0-9]*s' "$data/local/state/update-notice.log"
+
+fresh rpm-current
+run FAKE_RPM=0.2.0 FAKE_RELEASE=0.2.0
+check "a current RPM install shows nothing" test "$(count popup)" = 0
+check "a current RPM install leaves no lock" test ! -e "$data/local/state/update-notice.lock"
+
+fresh rpm-manual-current
+run_manual FAKE_RPM=0.2.0 FAKE_RELEASE=0.2.0
+check "a manual RPM check reports up to date" grep -q 'MASH_UPDATE_STATUS=up-to-date' "$calls"
+fresh rpm-manual-offline
+run_manual FAKE_RPM=0.2.0 FAKE_CURL_RC=6
+check "a failed RPM check says the check failed, not APT" \
+  grep -q 'MASH_UPDATE_STATUS=check-unavailable' "$calls"
+
+# --- Arch: letsmash-bin from the AUR -------------------------------------------
+fresh rpm-missing
+run FAKE_RPM=0.1.1 FAKE_RELEASE=0.2.0 FAKE_ARCH=arm64
+check "no notice for a missing RPM" test "$(count popup)" = 0
+fresh aur-newer
+run FAKE_PACMAN=0.1.1-2 FAKE_AUR=0.1.1-3
+check "Arch compares the complete AUR version" grep -qx 'vercmp 0.1.1-3 0.1.1-2' "$calls"
+check "Arch reads the AUR" grep -q 'curl .*aur.archlinux.org/rpc/' "$calls"
+check "the AUR notice does not require yay" grep -q 'notify .*Rebuild letsmash-bin' "$calls"
+fresh aur-current
+run FAKE_PACMAN=0.2.0-1 FAKE_AUR=0.2.0-1 FAKE_RELEASE=0.3.0
+check "a current AUR install shows nothing" test "$(count popup)" = 0
+
+env -i HOME="$tmp" PATH="$fake:$tools" MASH_UPDATE_STATUS=up-to-date MASH_UPDATE_SYSTEM=Linux \
+  MASH_UPDATE_SOURCE=rpm MASH_UPDATE_INSTALLED=0.2.0 HERDR_PANE_ID=manual \
+  bash "$root/packaging/plugins/mash-update-notice/notice.sh" >"$tmp/status-out" 2>/dev/null || true
+check "an RPM manual status does not mention APT" \
+  sh -c '! grep -q APT "$1" && grep -q "Everything is up to date" "$1"' _ "$tmp/status-out"
+env -i HOME="$tmp" PATH="$fake:$tools" MASH_UPDATE_SYSTEM=Linux MASH_UPDATE_SOURCE=aur \
+  MASH_UPDATE_INSTALLED=0.1.1 MASH_UPDATE_CANDIDATE=0.2.0 MASH_UPDATE_COMMAND='yay -S letsmash-bin' \
+  HERDR_PANE_ID=manual bash "$root/packaging/plugins/mash-update-notice/notice.sh" >"$tmp/status-out" 2>/dev/null || true
+check "the popup prints the command the helper chose" grep -q 'yay -S letsmash-bin' "$tmp/status-out"
 
 # --- macOS ---------------------------------------------------------------------
 # The bundle the helper decides it is running inside: it derives that from its

@@ -2069,7 +2069,7 @@ struct Plan {
 }
 
 /// The install steps for the tools chosen on the Tools page. Bundled tools and
-/// apt dependencies are never chosen, so they never reach an installer.
+/// Linux package dependencies are never chosen, so they never reach an installer.
 fn install_plan(chosen: &[&tools_page::Tool]) -> Plan {
     use tools_page::{How, Route};
     let mut plan = Plan {
@@ -2081,7 +2081,7 @@ fn install_plan(chosen: &[&tools_page::Tool]) -> Plan {
             continue;
         };
         match route {
-            Route::Bundled | Route::Apt => continue,
+            Route::Bundled | Route::System => continue,
             Route::Brew(formula) => plan.brew.push(formula),
             // Linux installs every Mash component through one helper call,
             // without elevation; macOS splits them by kind.

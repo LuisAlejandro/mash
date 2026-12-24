@@ -6,7 +6,9 @@ bucket is the honest remainder and blocks publication until a maintainer records
 it on the release.
 
 Automated evidence is produced by `packaging/tests/linux-session-smoke.sh`, run
-twice per architecture (xorg and wayland) in `artifacts.yml`. It proves the app
+twice (xorg and wayland) per architecture for the `.deb` on Ubuntu and the `.rpm`
+in a Fedora container, and for `letsmash-bin` in an Arch container (x86_64), in
+`artifacts.yml`. It proves the app
 starts inside a synthetic session, seeds `~/.mash`, reaches that session's
 display, claims the packaged app-id, and exits without leaving a server behind.
 
@@ -26,7 +28,8 @@ display, claims the packaged app-id, and exits without leaving a server behind.
 | Preview and reveal | `test_show_file_internal_only.mjs`: `show_file` uses Fresh for text and Herdr for images, never opens a desktop app when unavailable; the Fresh reveal patch carries a FileManager1 branch |
 | Voice model selection | `test-mash-voice-model.sh` plans a model path without a network |
 | Tool installation | `mash-tool-install` installs npm, binary and system strategies into `~/.mash` and the shims answer `--version` |
-| Package contents | `verify-linux-installed.sh`: 26 checks over metadata, tree, icons, RPATH, linkage and identity |
+| Package contents | `verify-linux-installed.sh`: checks over metadata, tree, icons, RPATH, linkage and identity, for the `.deb`, the `.rpm` and `letsmash-bin`, each run after its own package manager installed it |
+| Fedora and Arch dependencies | The disposable container installs revision 0.1, upgrades to 1, checks RPM requirements or generated .SRCINFO, audits all native libraries before installing compositor tools, launches as an ordinary user and removes the package while preserving a user-edited file. |
 | Repository configuration | `test_linux_package.py` contract-checks `postinst`/`postrm`; a real install is proven by `apt-upgrade-smoke.sh --deb <package>` writing `/etc/apt/sources.list.d/letsmash.sources` |
 | Repository trust chain | `apt-upgrade-smoke.sh`: the published index verifies against the keyring the package ships, and apt resolves `letsmash` from `apt.letsma.sh` |
 | Upgrade preserves state | `apt-upgrade-smoke.sh` after publication, plus `test_seed_ownership.sh` for the seeded-file rule (edited files kept, untouched defaults refreshed) |
@@ -44,7 +47,9 @@ used.
 | Mash Terminal menus and one window | On both GNOME Xorg and Wayland, inspect the titlebar, main menu, and terminal right-click menu: no Ghostty tab/overview, split, command palette, find, Quick Terminal, inspector, Change Title or New Window affordance; the main menu reads "About Mash Terminal". With Mash open, launch it again from the app grid and the dock: the existing window comes forward and no second window or process appears (`pgrep -c mash-terminal` stays 1). Close the window: Mash exits, and the next launch reattaches to the same workspaces |
 | Herdr input and clipboard | In a Herdr shell and a Fresh pane, verify mouse clicks, right-click routing, scrolling, selection copy and clipboard paste still work; the headless config check cannot prove event delivery |
 | Mash menu items | Open the titlebar main menu: File, Edit, View, Go and Tools submenus and Settings, Reload Configuration, Detach and Mash Help each show their chord. Pick one item per submenu and confirm Herdr does what the shortcut does. With two Mash windows open, an item acts only in the window whose menu was used. Edit Herdr's config and pick Reload Configuration: the change applies without a restart, and Fresh panes are untouched. A chord rebound by the user leaves its menu item inert; that is expected |
-| Update notice | On GNOME Xorg and Wayland, install an older `letsmash`, make a newer one the APT candidate (published, or a scratch repository as in `packaging/tests/apt-upgrade-smoke.sh`), and open Mash: one centered popup and one desktop notification name both versions and `sudo apt install --only-upgrade letsmash`, and any key closes the popup. Close Mash and relaunch: nothing appears. Delete `/etc/apt/sources.list.d/letsmash.sources`, run `apt-get update`, and relaunch: nothing appears. The popup is drawn by the attached client and the notification surface is not observable headlessly |
+| Update notice | On GNOME Xorg and Wayland, install an older `letsmash`, make a newer one the APT candidate (published, or a scratch repository as in `packaging/tests/apt-upgrade-smoke.sh`), and open Mash: one centered popup and one desktop notification name both versions and `sudo apt install --only-upgrade letsmash`, and any key closes the popup. Close Mash and relaunch: nothing appears. Delete `/etc/apt/sources.list.d/letsmash.sources`, run `apt-get update`, and relaunch: nothing appears. The popup is drawn by the attached client and the notification surface is not observable headlessly. On Fedora, verify the notice requires GitHub attestation verification before DNF. On Arch, confirm that only a published AUR update (including pkgrel bumps) triggers a notice. |
+| Fedora SELinux | With SELinux enforcing on a real Workstation desktop, exercise the wizard, shell, clipboard, notifications and voice. Check for relevant AVC denials. |
+| Distribution upgrades | Upgrade from the previous public RPM or Arch package when available. Verify user-edited files, plugins and workspace state survive upgrade and removal. |
 | CUA background input into an occluded window | depends on compositor policy a headless backend does not implement |
 | Notification delivery appearance | the session bus is observable, the notification surface is not |
 | Font rendering | needs a real GPU/screen to judge, not only fontconfig discovery |

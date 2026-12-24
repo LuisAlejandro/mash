@@ -2,12 +2,17 @@
 # Verify an installed letsmash package without installing it.
 #
 # The macOS adapter has verify-installed.sh for a .app tree; this is its Linux
-# counterpart and the check U4's Definition of Done names. It extracts the .deb
-# into a throwaway root and audits it the way a broken release would actually
+# counterpart and the check U4's Definition of Done names. It extracts the
+# package -- the Ubuntu .deb, the Fedora .rpm or Arch's letsmash-bin -- into a
+# throwaway root and audits it the way a broken release would actually
 # break: an ELF dependency that resolves to nothing, a build-machine path baked
 # into the tree, or upstream Ghostty identity left in place.
 #
-#   packaging/tests/verify-linux-installed.sh <path-to.deb>
+#   packaging/tests/verify-linux-installed.sh <path-to.deb|.rpm|.pkg.tar.zst>
+#
+# Library resolution is checked against the machine running this, so run it
+# where the package's dependencies are installed (CI installs the package
+# first, on the distribution it targets).
 #
 # Exit 0 = the package is internally consistent.
 set -uo pipefail
@@ -15,7 +20,7 @@ set -uo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 deb="${1:-}"
 [ -n "$deb" ] || {
-  printf 'usage: %s <path-to.deb>\n' "$0" >&2
+  printf 'usage: %s <path-to.deb|.rpm|.pkg.tar.zst>\n' "$0" >&2
   exit 2
 }
 [ -f "$deb" ] || {
@@ -33,54 +38,96 @@ fail() {
 }
 ok() { printf 'ok    %s\n' "$1"; }
 
-dpkg-deb -x "$deb" "$tmp/root" || {
+# shellcheck source=linux-package-extract.sh
+. "$root/packaging/tests/linux-package-extract.sh"
+mash_extract_package "$deb" "$tmp/root" || {
   printf 'cannot extract %s\n' "$deb" >&2
-  exit 2
-}
-dpkg-deb --control "$deb" "$tmp/control" || {
-  printf 'cannot extract control scripts from %s\n' "$deb" >&2
   exit 2
 }
 product="$tmp/root/opt/letsmash"
 
 # --- metadata -------------------------------------------------------------
-if dpkg-deb -f "$deb" Package 2>/dev/null | grep -qx letsmash; then
-  ok "package name is letsmash"
-else
-  fail "package name is not letsmash"
-fi
-arch="$(dpkg-deb -f "$deb" Architecture 2>/dev/null)"
-case "$arch" in
-amd64 | arm64) ok "architecture is $arch" ;;
-*) fail "unexpected architecture '$arch'" ;;
+# Each format declares its metadata its own way; the product tree below is the
+# same in all three.
+case "$deb" in
+*.rpm)
+  [ "$(rpm -qp --qf '%{NAME}' "$deb" 2>/dev/null)" = letsmash ] &&
+    ok "package name is letsmash" || fail "package name is not letsmash"
+  arch="$(rpm -qp --qf '%{ARCH}' "$deb" 2>/dev/null)"
+  case "$arch" in
+  x86_64 | aarch64) ok "architecture is $arch" ;;
+  *) fail "unexpected architecture '$arch'" ;;
+  esac
+  depends="$(rpm -qp --requires "$deb" 2>/dev/null)"
+  ;;
+*.pkg.tar.zst)
+  info="$(tar --zstd -xOf "$deb" .PKGINFO 2>/dev/null)"
+  printf '%s\n' "$info" | grep -qx 'pkgname = letsmash-bin' &&
+    ok "package name is letsmash-bin" || fail "package name is not letsmash-bin"
+  printf '%s\n' "$info" | grep -qx 'provides = letsmash' &&
+    ok "package provides letsmash" || fail "package does not provide letsmash"
+  arch="$(printf '%s\n' "$info" | sed -n 's/^arch = //p')"
+  [ "$arch" = x86_64 ] && ok "architecture is $arch" || fail "unexpected architecture '$arch'"
+  depends="$(printf '%s\n' "$info" | sed -n 's/^depend = //p')"
+  ;;
 esac
-[ -n "$(dpkg-deb -f "$deb" Version 2>/dev/null)" ] && ok "version is set" || fail "version is missing"
-depends="$(dpkg-deb -f "$deb" Depends 2>/dev/null)"
-[ -n "$depends" ] && ok "depends is set" || fail "depends is missing"
-printf '%s\n' "$depends" | grep -Eq '(^|, )wl-clipboard(,|$)' &&
-  ok "Wayland clipboard helper is a runtime dependency" ||
-  fail "Wayland clipboard helper is missing from Depends"
-
-# --- APT repository setup ------------------------------------------------
-for script in postinst postrm; do
-  if [ -x "$tmp/control/$script" ]; then
-    ok "control $script is present and executable"
+case "$deb" in
+*.rpm | *.pkg.tar.zst)
+  printf '%s\n' "$depends" | grep -Eq '^wl-clipboard$' &&
+    ok "Wayland clipboard helper is a runtime dependency" ||
+    fail "Wayland clipboard helper is missing from the dependencies"
+  # Only the .deb subscribes the machine to a repository.
+  if [ -e "$tmp/root/usr/share/keyrings" ] || [ -e "$tmp/root/etc" ]; then
+    fail "a non-Debian package ships APT configuration"
   else
-    fail "control $script is missing or not executable"
+    ok "no APT configuration outside the .deb"
   fi
-done
-if [ -f "$tmp/root/usr/share/keyrings/letsmash-archive-keyring.gpg" ] &&
-  file "$tmp/root/usr/share/keyrings/letsmash-archive-keyring.gpg" 2>/dev/null | grep -q 'OpenPGP Public Key'; then
-  ok "Mash APT binary public key is shipped in /usr/share/keyrings"
-else
-  fail "Mash APT public key is missing"
-fi
-if [ -f "$tmp/control/postinst" ] &&
-  grep -qx "Architectures: $arch" "$tmp/control/postinst" &&
-  grep -qx 'URIs: https://apt.letsma.sh' "$tmp/control/postinst"; then
-  ok "postinst configures the production host for $arch"
-else
-  fail "postinst source is missing the production host or package architecture"
+  ;;
+esac
+
+if [[ "$deb" == *.deb ]]; then
+  dpkg-deb --control "$deb" "$tmp/control" || {
+    printf 'cannot extract control scripts from %s\n' "$deb" >&2
+    exit 2
+  }
+  if dpkg-deb -f "$deb" Package 2>/dev/null | grep -qx letsmash; then
+    ok "package name is letsmash"
+  else
+    fail "package name is not letsmash"
+  fi
+  arch="$(dpkg-deb -f "$deb" Architecture 2>/dev/null)"
+  case "$arch" in
+  amd64 | arm64) ok "architecture is $arch" ;;
+  *) fail "unexpected architecture '$arch'" ;;
+  esac
+  [ -n "$(dpkg-deb -f "$deb" Version 2>/dev/null)" ] && ok "version is set" || fail "version is missing"
+  depends="$(dpkg-deb -f "$deb" Depends 2>/dev/null)"
+  [ -n "$depends" ] && ok "depends is set" || fail "depends is missing"
+  printf '%s\n' "$depends" | grep -Eq '(^|, )wl-clipboard(,|$)' &&
+    ok "Wayland clipboard helper is a runtime dependency" ||
+    fail "Wayland clipboard helper is missing from Depends"
+
+  # --- APT repository setup ------------------------------------------------
+  for script in postinst postrm; do
+    if [ -x "$tmp/control/$script" ]; then
+      ok "control $script is present and executable"
+    else
+      fail "control $script is missing or not executable"
+    fi
+  done
+  if [ -f "$tmp/root/usr/share/keyrings/letsmash-archive-keyring.gpg" ] &&
+    file "$tmp/root/usr/share/keyrings/letsmash-archive-keyring.gpg" 2>/dev/null | grep -q 'OpenPGP Public Key'; then
+    ok "Mash APT binary public key is shipped in /usr/share/keyrings"
+  else
+    fail "Mash APT public key is missing"
+  fi
+  if [ -f "$tmp/control/postinst" ] &&
+    grep -qx "Architectures: $arch" "$tmp/control/postinst" &&
+    grep -qx 'URIs: https://apt.letsma.sh' "$tmp/control/postinst"; then
+    ok "postinst configures the production host for $arch"
+  else
+    fail "postinst source is missing the production host or package architecture"
+  fi
 fi
 
 # --- product tree ---------------------------------------------------------
@@ -151,27 +198,9 @@ if [ -x "$product/bin/mash-terminal" ]; then
   esac
 fi
 
-# Every shipped executable must resolve, not only ghostty.
-#
-# Native modules that ship several builds for different C libraries are skipped:
-# a musl build cannot resolve its libc on glibc, by design, and it is never the
-# build this package loads. Skipping is reported rather than silent so the count
-# of unaudited files stays visible.
-skipped_variants=0
-while IFS= read -r exe; do
-  case "$exe" in
-  */musl/* | *musl*)
-    skipped_variants=$((skipped_variants + 1))
-    continue
-    ;;
-  esac
-  if file "$exe" 2>/dev/null | grep -q 'ELF'; then
-    if ldd "$exe" 2>/dev/null | grep -q 'not found'; then
-      fail "unresolved libraries: ${exe#"$tmp/root"}"
-    fi
-  fi
-done < <(find "$tmp/root" -type f -perm -u+x 2>/dev/null)
-ok "shipped executables audited for unresolved libraries (skipped $skipped_variants non-glibc variant(s))"
+# Include non-executable Python and Node extensions. Inspect the package, not
+# just libraries that happen to be loaded during terminal startup.
+python3 "$(dirname "$0")/linux-elf.py" "$product" || fail "native library audit failed"
 
 # --- build-machine leakage ------------------------------------------------
 # Only the staging marker is searched. /Users/, /Volumes/ and bare short roots

@@ -79,18 +79,32 @@ test:
 	@./scripts/test.sh
 
 # Native Linux package for this machine's architecture. Runs on Ubuntu 24.04
-# x86_64 or arm64 only; the macOS build stays in packaging/build.sh.
+# x86_64 or arm64 only; the macOS build stays in packaging/build.sh. Writes the
+# .deb and the distro-neutral payload the RPM and AUR recipes repackage.
 package-linux:
 	@./packaging/build-linux.sh
 
-# Launch the built package inside a synthetic Xorg and Wayland session.
-session-smoke:
-	@./packaging/tests/linux-session-smoke.sh $${DEB:?Set DEB=dist/letsmash_<version>_<arch>.deb} xorg
-	@./packaging/tests/linux-session-smoke.sh $${DEB:?Set DEB=dist/letsmash_<version>_<arch>.deb} wayland
+# Fedora RPM from that payload. Runs on Fedora (rpm-build) of the same arch.
+package-rpm:
+	@./packaging/build-rpm.sh $${PAYLOAD:?Set PAYLOAD=dist/letsmash-<version>-linux-<arch>.tar.gz}
 
-# Audit a built package without installing it.
+# Arch letsmash-bin PKGBUILD from the x86_64 payload. Build it, and write its
+# .SRCINFO, on Arch: makepkg -f && makepkg --printsrcinfo >.SRCINFO
+package-aur:
+	@./packaging/linux/arch/render.sh $${PAYLOAD:?Set PAYLOAD=dist/letsmash-<version>-linux-amd64.tar.gz} $${OUT:-dist/aur}
+
+export PACKAGE ?= $(DEB)
+
+# Launch the built package (.deb, .rpm or .pkg.tar.zst) inside a synthetic Xorg
+# and Wayland session.
+session-smoke:
+	@./packaging/tests/linux-session-smoke.sh "$${PACKAGE:?Set PACKAGE to a .deb, .rpm or .pkg.tar.zst}" xorg
+	@./packaging/tests/linux-session-smoke.sh "$${PACKAGE:?Set PACKAGE to a .deb, .rpm or .pkg.tar.zst}" wayland
+
+# Audit a built package (.deb, .rpm or .pkg.tar.zst). Libraries resolve
+# against this machine, so run it where the package's dependencies are present.
 verify-linux:
-	@./packaging/tests/verify-linux-installed.sh $${DEB:?Set DEB=dist/letsmash_<version>_<arch>.deb}
+	@./packaging/tests/verify-linux-installed.sh "$${PACKAGE:?Set PACKAGE to a .deb, .rpm or .pkg.tar.zst}"
 
 # Deliver built packages to Mash's APT repository, so an installed machine picks
 # them up through its ordinary system update. Needs MASH_APT_HOST and
