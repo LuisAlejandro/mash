@@ -231,7 +231,7 @@ check "a failed RPM check says the check failed, not APT" \
 
 # --- Arch: letsmash-bin from the AUR -------------------------------------------
 fresh rpm-missing
-run FAKE_RPM=0.1.1 FAKE_RELEASE=0.2.0 FAKE_ARCH=arm64
+run FAKE_RPM=0.1.1 FAKE_RELEASE=0.2.0 FAKE_MACHINE=x86_64 FAKE_ARCH=arm64
 check "no notice for a missing RPM" test "$(count popup)" = 0
 fresh aur-newer
 run FAKE_PACMAN=0.1.1-2 FAKE_AUR=0.1.1-3
