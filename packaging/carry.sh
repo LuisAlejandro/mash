@@ -153,15 +153,21 @@ mash_commit() {
   mash_assets resolve-shell "$1" "$(mash_assets target)" | sed -n 's/^COMMIT=//p'
 }
 
-# Clone one pinned component and prove the result is the pinned commit.
+# Clone one pinned component at the commit the manifest names.
 #
 #   mash_clone_pinned <component> <repo-url> <destination>
 #
 # A ref alone is not reproducible: a branch moves by design and a tag can be
-# repointed. Every build therefore checks what it actually got against the
-# manifest, the way release CI already does for the Ghostty fork. A component
-# with no pinned commit clones its ref and says so, rather than failing -- that
-# keeps the gate honest about which components are reproducible today.
+# repointed. So the ref only fetches the repository, and the manifest's commit
+# decides what is checked out; the result is then proved to BE that commit. A
+# component with no pinned commit clones its ref and says so, rather than
+# failing -- that keeps the gate honest about which components are reproducible
+# today.
+#
+# Checking out the pin rather than refusing a moved branch is what keeps a
+# release buildable: `annotate` upstream pushed to `main` between 0.5.1 and
+# 0.5.2 and every platform of the 0.5.2 build failed on the comparison, while
+# the pinned commit was still present and correct.
 mash_clone_pinned() {
   local component="$1" url="$2" dest="$3" ref commit actual
   ref="$(mash_ref "$component")" || exit 1
@@ -178,11 +184,22 @@ mash_clone_pinned() {
     return 0
   fi
   if [ "$actual" != "$commit" ]; then
-    echo "$component: $ref is at $actual, but the manifest pins $commit" >&2
-    echo "The ref moved. Update packaging/assets.json or check out the pin." >&2
-    exit 1
+    # The branch moved since the pin was recorded. That is expected; the
+    # manifest, not the branch, decides what ships.
+    if ! git -C "$dest" checkout --quiet "$commit" 2>/dev/null; then
+      echo "$component: $ref is at $actual and no longer contains $commit" >&2
+      echo "Update packaging/assets.json to a commit that exists upstream." >&2
+      exit 1
+    fi
+    actual="$(git -C "$dest" rev-parse HEAD)"
+    if [ "$actual" != "$commit" ]; then
+      echo "$component: asked for $commit, got $actual" >&2
+      exit 1
+    fi
+    echo "$component pinned at ${actual:0:12} (ref $ref has moved on)"
+  else
+    echo "$component pinned at ${actual:0:12}"
   fi
-  echo "$component pinned at ${actual:0:12}"
 }
 
 mash_pins_check() {
@@ -199,15 +216,18 @@ mash_pins_check() {
 }
 
 # Ordered once for source checks, the macOS build and Linux's source-cache key.
-# The clipboard patch shares file_explorer.rs with reveal-in-finder, so it goes last.
+# The clipboard patch shares file_explorer.rs with reveal-in-finder, so it goes
+# last. fresh-daemon-explorer and fresh-resize-full-render both edit
+# editor_server.rs, in disjoint regions, so their relative order does not
+# matter; both sit before the clipboard only to keep that one last.
 mash_fresh_patches() {
   printf '%s\n' fresh-config-dir fresh-reveal-in-finder fresh-warn-logs \
-    fresh-explorer-clipboard
+    fresh-daemon-explorer fresh-resize-full-render fresh-graceful-park fresh-explorer-clipboard
 }
 
 mash_require_sources() {
   local name font plugins="$root/packaging/plugins"
-  for name in cache-hit dev-tab fingers fork-from-message mash-orchestration pr-watch-focus herdr-workspace telescope mash-update-notice; do
+  for name in cache-hit dev-tab reopen-tab fingers mash-orchestration pr-watch-focus herdr-workspace telescope mash-update-notice; do
     [ -f "$plugins/$name/herdr-plugin.toml" ] || {
       echo "missing plugin source $plugins/$name" >&2
       exit 1
@@ -235,6 +255,10 @@ mash_require_sources() {
   done
   [ -f "$root/packaging/patches/herdr-workspace-absolute-path.patch" ] || {
     echo "missing workspace patch" >&2
+    exit 1
+  }
+  [ -f "$root/packaging/patches/herdr-auto-title-attention.patch" ] || {
+    echo "missing attention patch" >&2
     exit 1
   }
   [ -f "$root/packaging/uninstall" ] || {
@@ -275,6 +299,25 @@ mash_cargo() {
 #     empty project), which is why the fork tracks a branch on 0.16.0.
 #   * Metal Toolchain. Xcode does not install it by default, and the stock
 #     `metal` shim stays broken until TOOLCHAINS names the downloaded one.
+# Fixed-string checks shared by the fork guard below. Keep regex, counts and
+# compound assertions at their call sites, where their distinct semantics live.
+mash_ghostty_require() {
+  local message="$1"
+  shift
+  grep -qF -- "$@" 2>/dev/null && return 0
+  printf '%s\n' "$message" >&2
+  return 1
+}
+
+mash_ghostty_forbid() {
+  local message="$1"
+  shift
+  if grep -qF -- "$@" 2>/dev/null; then
+    printf '%s\n' "$message" >&2
+    return 1
+  fi
+}
+
 # Fail the build when a Ghostty feature Mash deliberately removes comes back.
 #
 # Mash Terminal is a host for one full-window Herdr client: Ghostty's own tabs,
@@ -294,8 +337,16 @@ mash_ghostty_trim_check() {
     echo "cannot check the Ghostty fork: $src is missing" >&2
     return 1
   }
+  # Base.lproj, so AppKit overlays each <lang>.lproj/MainMenu.strings. The
+  # title greps below pass on a missing file, so its absence is an error.
+  local xib="$src/macos/Sources/App/Base.lproj/MainMenu.xib"
+  [ -f "$xib" ] || {
+    echo "Ghostty fork moved MainMenu.xib out of Base.lproj; its menus would stay English" >&2
+    status=1
+  }
 
-  "$root/packaging/helpers/mash-ghostty-patch-menu" "$src" || return 1
+  # The menu and update code are in the fork at the pinned commit; nothing is
+  # patched into the source here.
 
   # The shared rejection, which is what covers both platforms.
   grep -q 'mash_removed_ui' "$src/src/Surface.zig" 2>/dev/null || {
@@ -309,19 +360,15 @@ mash_ghostty_trim_check() {
   for item in "New Tab" "Close Tab" "Split Right" "Split Left" "Split Down" \
     "Split Up" "Command Palette" "Quick Terminal" "Terminal Inspector" \
     "Zoom Split" "Equalize Splits" "Resize Split" "Change Tab Title..."; do
-    if grep -qF "title=\"$item\"" "$src/macos/Sources/App/MainMenu.xib" 2>/dev/null; then
-      echo "Ghostty fork reintroduced the macOS menu item '$item'" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork reintroduced the macOS menu item '$item'" \
+      "title=\"$item\"" "$xib" || status=1
   done
 
   # Mash has one window. A rebase that brings New Window back would offer a
   # menu item that only brings the existing window forward, and a rebase that
   # drops the guard in newWindow would let a second window clone the first.
-  if grep -qF 'title="New Window"' "$src/macos/Sources/App/MainMenu.xib" 2>/dev/null; then
-    echo "Ghostty fork reintroduced the macOS 'New Window' menu item" >&2
-    status=1
-  fi
+  mash_ghostty_forbid "Ghostty fork reintroduced the macOS 'New Window' menu item" \
+    'title="New Window"' "$xib" || status=1
   [ "$(grep -c 'if let existing = all.first' \
     "$src/macos/Sources/Features/Terminal/TerminalController.swift" 2>/dev/null)" = 2 ] || {
     echo "Ghostty fork lost the one-window guard in TerminalController.newWindow" >&2
@@ -329,10 +376,8 @@ mash_ghostty_trim_check() {
   }
   # Every launch must hand off to Mash's setup before Ghostty initializes, or a
   # Dock click or a restart reopens a terminal without Mash's environment.
-  grep -qF 'Resources/bin/mash-launch' "$src/macos/Sources/App/main.swift" 2>/dev/null || {
-    echo "Ghostty fork no longer hands its launch to Mash's setup (main.swift)" >&2
-    status=1
-  }
+  mash_ghostty_require "Ghostty fork no longer hands its launch to Mash's setup (main.swift)" \
+    'Resources/bin/mash-launch' "$src/macos/Sources/App/main.swift" || status=1
 
   # The GTK menus and buttons, which are a different frontend from the macOS
   # xib. window.blp owns the titlebar and main menu, surface.blp the terminal
@@ -343,10 +388,8 @@ mash_ghostty_trim_check() {
   local gtk_info="$src/src/apprt/gtk/build/info.zig"
   for needle in 'pub const base_application_id = "app.mash.Mash"' \
     'pub const resource_path = "/app/mash/Mash"'; do
-    grep -qF "$needle" "$gtk_info" 2>/dev/null || {
-      echo "Ghostty fork lost GTK branding: $needle" >&2
-      status=1
-    }
+    mash_ghostty_require "Ghostty fork lost GTK branding: $needle" \
+      "$needle" "$gtk_info" || status=1
   done
   if grep -A1 -F '      [top]' "$gtk_window" | grep -qF '      Box {'; then
     echo "Ghostty fork marked the terminal content as a GTK top bar" >&2
@@ -356,58 +399,42 @@ mash_ghostty_trim_check() {
     'action: "win.toggle-command-palette"' 'action: "win.toggle-inspector"' \
     'action: "win.split-' 'clicked => $new_tab()' \
     'tooltip-text: _("View Open Tabs")'; do
-    if grep -qF "$needle" "$gtk_window" 2>/dev/null; then
-      echo "Ghostty fork reintroduced '$needle' in the GTK window" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork reintroduced '$needle' in the GTK window" \
+      "$needle" "$gtk_window" || status=1
   done
   for needle in 'action: "split-tree.new-split"' 'action: "win.new-tab"' \
     'label: _("Close Split")' 'label: _("Tab")'; do
-    if grep -qF "$needle" "$gtk_surface" 2>/dev/null; then
-      echo "Ghostty fork reintroduced '$needle' in the GTK context menu" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork reintroduced '$needle' in the GTK context menu" \
+      "$needle" "$gtk_surface" || status=1
   done
   # Menu deletion alone leaves these registered as directly invokable GTK
   # actions (notably app.new-tab and app.toggle-quick-terminal via DBus).
   for name in new-tab split-right split-left split-up split-down \
     toggle-command-palette toggle-inspector; do
-    if grep -qF ".init(\"$name\", " "$src/src/apprt/gtk/class/window.zig" 2>/dev/null; then
-      echo "Ghostty fork still registers the GTK window action '$name'" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork still registers the GTK window action '$name'" \
+      ".init(\"$name\", " "$src/src/apprt/gtk/class/window.zig" || status=1
   done
   for name in new-tab toggle-quick-terminal; do
-    if grep -qF ".init(\"$name\", " "$src/src/apprt/gtk/class/application.zig" 2>/dev/null; then
-      echo "Ghostty fork still registers the GTK application action '$name'" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork still registers the GTK application action '$name'" \
+      ".init(\"$name\", " "$src/src/apprt/gtk/class/application.zig" || status=1
   done
   # The page and split-tree widgets expose direct GTK actions too: unlike
   # keyboard bindings, these bypass Surface.performBindingAction entirely.
   for name in new-split equalize zoom close-split; do
-    if grep -qF ".init(\"$name\", " "$src/src/apprt/gtk/class/split_tree.zig" 2>/dev/null; then
-      echo "Ghostty fork still registers the GTK split-tree action '$name'" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork still registers the GTK split-tree action '$name'" \
+      ".init(\"$name\", " "$src/src/apprt/gtk/class/split_tree.zig" || status=1
   done
   for name in close next-page previous-page prompt-tab-title; do
-    if grep -qF ".init(\"$name\", " "$src/src/apprt/gtk/class/tab.zig" 2>/dev/null; then
-      echo "Ghostty fork still registers the GTK tab action '$name'" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork still registers the GTK tab action '$name'" \
+      ".init(\"$name\", " "$src/src/apprt/gtk/class/tab.zig" || status=1
   done
-  if grep -qF '"tab.next-page"' "$src/src/apprt/gtk/class/surface.zig" 2>/dev/null; then
-    echo "Ghostty fork still diverts horizontal scrolling to GTK tabs" >&2
-    status=1
-  fi
+  mash_ghostty_forbid "Ghostty fork still diverts horizontal scrolling to GTK tabs" \
+    '"tab.next-page"' "$src/src/apprt/gtk/class/surface.zig" || status=1
 
   # One window on Linux too: no New Window item, and a second launch or a
   # new_window action presents the existing window.
-  if grep -qF 'action: "win.new-window"' "$gtk_window" "$gtk_surface" 2>/dev/null; then
-    echo "Ghostty fork reintroduced a GTK 'New Window' menu item" >&2
-    status=1
-  fi
+  mash_ghostty_forbid "Ghostty fork reintroduced a GTK 'New Window' menu item" \
+    'action: "win.new-window"' "$gtk_window" "$gtk_surface" || status=1
   [ "$(grep -c 'getActiveWindow()) |win|' "$src/src/apprt/gtk/class/application.zig" 2>/dev/null)" -ge 2 ] || {
     echo "Ghostty fork lost the GTK one-window guard in activate/newWindow" >&2
     status=1
@@ -418,14 +445,10 @@ mash_ghostty_trim_check() {
   # check cannot see it. Removing the tab bar from window.blp is what makes
   # this pairing worth asserting.
   if ! grep -qF 'Adw.TabBar' "$gtk_window" 2>/dev/null; then
-    if grep -qF 'bindTemplateChildPrivate("tab_bar"' "$src/src/apprt/gtk/class/window.zig" 2>/dev/null; then
-      echo "Ghostty fork still binds the 'tab_bar' template child that window.blp no longer declares" >&2
-      status=1
-    fi
-    if grep -qF 'priv.tab_bar' "$src/src/apprt/gtk/class/window.zig" 2>/dev/null; then
-      echo "Ghostty fork still uses priv.tab_bar after the tab bar was removed" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork still binds the 'tab_bar' template child that window.blp no longer declares" \
+      'bindTemplateChildPrivate("tab_bar"' "$src/src/apprt/gtk/class/window.zig" || status=1
+    mash_ghostty_forbid "Ghostty fork still uses priv.tab_bar after the tab bar was removed" \
+      'priv.tab_bar' "$src/src/apprt/gtk/class/window.zig" || status=1
   fi
 
   # Scripting and Finder services are entry points a menu grep cannot see.
@@ -440,38 +463,56 @@ mash_ghostty_trim_check() {
 
   # Second pass: menu items that do not fit a Herdr host, and the code that the
   # first pass left compiled behind its rejected actions.
-  local xib="$src/macos/Sources/App/MainMenu.xib"
   for item in "Make Ghostty the Default Terminal" "Check for Updates..." \
     "Undo" "Redo" "Change Terminal Title..." "Float on Top" \
     "Use as Default" "Ghostty Help" "About Ghostty" "Hide Ghostty" \
-    "Quit Ghostty"; do
-    if grep -qF "title=\"$item\"" "$xib" 2>/dev/null; then
-      echo "Ghostty fork reintroduced the macOS menu item '$item'" >&2
-      status=1
-    fi
+    "Quit Ghostty" "Close" "Close All Windows" "Paste Selection" "Select All" \
+    "Terminal Read-only" "Show/Hide All Terminals"; do
+    mash_ghostty_forbid "Ghostty fork reintroduced the macOS menu item '$item'" \
+      "title=\"$item\"" "$xib" || status=1
   done
-  # Items Mash keeps, including the renamed app-menu entries.
+  # Items Mash keeps, including the renamed app-menu entries. One window makes
+  # Close and Close All Windows the same as Close Window, and Show/Hide the same
+  # as Hide Mash; Select All and Paste Selection act on Herdr's whole screen;
+  # Read-only locks every key out of Herdr. Those are removed above.
   for item in "About Mash" "Hide Mash" "Quit Mash" "Close Window" "Copy" \
-    "Paste" "Show/Hide All Terminals" "Terminal Read-only"; do
-    grep -qF "title=\"$item\"" "$xib" 2>/dev/null || {
-      echo "Ghostty fork lost the macOS menu item '$item'" >&2
-      status=1
-    }
+    "Paste"; do
+    mash_ghostty_require "Ghostty fork lost the macOS menu item '$item'" \
+      "title=\"$item\"" "$xib" || status=1
   done
   # The terminal right-click menu is built in Swift, not the xib.
   local surface_view="$src/macos/Sources/Ghostty/Surface View/SurfaceView_AppKit.swift"
   for item in "Split Right" "Split Left" "Split Down" "Split Up" \
-    "Toggle Terminal Inspector" "Change Tab Title..." "Change Terminal Title..."; do
-    if grep -qF "withTitle: \"$item\"" "$surface_view" 2>/dev/null; then
-      echo "Ghostty fork reintroduced '$item' in the macOS terminal context menu" >&2
-      status=1
-    fi
+    "Toggle Terminal Inspector" "Change Tab Title..." "Change Terminal Title..." \
+    "Reset Terminal" "Terminal Read-only"; do
+    mash_ghostty_forbid "Ghostty fork reintroduced '$item' in the macOS terminal context menu" \
+      "withTitle: \"$item\"" "$surface_view" || status=1
   done
-  if grep -qF 'title: "Rename Tab..."' \
-    "$src/macos/Sources/Features/Terminal/Window Styles/TerminalWindow.swift" 2>/dev/null; then
-    echo "Ghostty fork reintroduced the macOS 'Rename Tab...' tab menu item" >&2
+  # Native window tabbing makes AppKit add Show Tab Bar, Show All Tabs, Show
+  # Previous/Next Tab, Move Tab to New Window and Merge All Windows to the menus,
+  # and Show Tab Bar stacks a native tab bar above Herdr's.
+  grep -qF 'tabbingMode = .disallowed' \
+    "$src/macos/Sources/Features/Terminal/Window Styles/TerminalWindow.swift" 2>/dev/null &&
+    grep -qF 'NSWindow.allowsAutomaticWindowTabbing = false' \
+      "$src/macos/Sources/App/AppDelegate.swift" 2>/dev/null || {
+    echo "Ghostty fork allows native window tabbing again" >&2
     status=1
-  fi
+  }
+  # A full reset drops the modes Herdr set on the terminal it draws on, and
+  # clear_screen does nothing on Herdr's alternate screen: neither is a GTK menu
+  # item or a registered window action.
+  for needle in 'action: "win.reset"' 'action: "win.clear"' \
+    'action: "surface.notify-on-next-command-finish"' 'action: "app.open-config"'; do
+    mash_ghostty_forbid "Ghostty fork reintroduced '$needle' in the GTK menus" \
+      "$needle" "$gtk_window" "$gtk_surface" || status=1
+  done
+  for name in reset clear; do
+    mash_ghostty_forbid "Ghostty fork still registers the GTK window action '$name'" \
+      ".init(\"$name\", " "$src/src/apprt/gtk/class/window.zig" || status=1
+  done
+  mash_ghostty_forbid "Ghostty fork reintroduced the macOS 'Rename Tab...' tab menu item" \
+    'title: "Rename Tab..."' \
+    "$src/macos/Sources/Features/Terminal/Window Styles/TerminalWindow.swift" || status=1
   for path in "macos/Sources/Features/QuickTerminal" \
     "macos/Sources/Features/Command Palette" "macos/Sources/Features/Update" \
     "macos/Sources/Features/App Intents/QuickTerminalIntent.swift" \
@@ -499,11 +540,8 @@ mash_ghostty_trim_check() {
   fi
   # The undo registrations stay in tab and window code; a zero expiry is what
   # turns every one of them into a no-op, so a closed window frees its instance.
-  grep -qF 'mash: no Ghostty undo' \
-    "$src/macos/Sources/Features/Terminal/BaseTerminalController.swift" 2>/dev/null || {
-    echo "Ghostty fork re-enabled undo of closed windows" >&2
-    status=1
-  }
+  mash_ghostty_require "Ghostty fork re-enabled undo of closed windows" \
+    'mash: no Ghostty undo' "$src/macos/Sources/Features/Terminal/BaseTerminalController.swift" || status=1
   for name in undo redo check_for_updates toggle_window_float_on_top \
     prompt_surface_title prompt_tab_title prompt_window_title set_surface_title; do
     awk '/^(pub )?const mash_removed_ui/,/^}\);/' "$src/src/Surface.zig" 2>/dev/null |
@@ -514,15 +552,11 @@ mash_ghostty_trim_check() {
   done
   for needle in 'win.prompt-surface-title' 'win.prompt-window-title' \
     'label: _("About Ghostty")'; do
-    if grep -qF "$needle" "$gtk_window" "$gtk_surface" 2>/dev/null; then
-      echo "Ghostty fork reintroduced '$needle' in the GTK menus" >&2
-      status=1
-    fi
+    mash_ghostty_forbid "Ghostty fork reintroduced '$needle' in the GTK menus" \
+      "$needle" "$gtk_window" "$gtk_surface" || status=1
   done
-  grep -qF 'label: _("About Mash Terminal")' "$gtk_window" 2>/dev/null || {
-    echo "Ghostty fork lost the GTK 'About Mash Terminal' menu item" >&2
-    status=1
-  }
+  mash_ghostty_require "Ghostty fork lost the GTK 'About Mash Terminal' menu item" \
+    'label: _("About Mash Terminal")' "$gtk_window" || status=1
 
   # Mash's own menus: every item invokes a Herdr command by sending its chord
   # through mash_send_key. Losing the action or either menu table drops the
@@ -605,13 +639,31 @@ mash_build_ghostty() {
   fi
   echo "building Ghostty from $src @ ${commit:0:12}"
 
+  # The released arm64 build uses the fork's default universal GhosttyKit and
+  # lets xcodebuild pick its standard architectures. A macos-amd64 build runs on
+  # one CPU only, so it builds the native slice alone -- half the Zig work -- and
+  # pins xcodebuild to the same architecture: Release builds every standard
+  # architecture, and an arm64 link against an x86_64-only framework would fail.
+  local zig_args=() xcode_args=()
+  if [ "$target" = "macos-amd64" ]; then
+    zig_args=(-Dxcframework-target=native)
+    xcode_args=(ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES)
+  fi
+
+  # Ghostty reaches four git+https dependencies, and Zig's own git client fails
+  # intermittently on CI with "unable to discover remote git server
+  # capabilities". Seed those pins from tarballs first; the build then finds
+  # every hash in its cache and never opens a git connection.
+  python3 "$root/packaging/zig-prefetch.py" --zig "$zig" --src "$src" ||
+    { echo "could not seed the Ghostty dependency cache." >&2; exit 1; }
+
   # GhosttyKit is the Zig core the Swift app links against. Built release,
   # without the app: xcodebuild produces that part.
   (
     cd "$src"
     PATH="$(dirname "$zig"):$PATH" \
       TOOLCHAINS="$ghostty_metal_toolchain" \
-      "$zig" build -Doptimize=ReleaseFast -Demit-macos-app=false
+      "$zig" build -Doptimize=ReleaseFast -Demit-macos-app=false "${zig_args[@]+"${zig_args[@]}"}"
   ) || { echo "GhosttyKit build failed." >&2; exit 1; }
 
   # The app itself. Upstream's CI notes this must not run under Nix; we never
@@ -619,7 +671,7 @@ mash_build_ghostty() {
   (
     cd "$src/macos"
     TOOLCHAINS="$ghostty_metal_toolchain" \
-      xcodebuild -target Ghostty -configuration Release
+      xcodebuild -target Ghostty -configuration Release "${xcode_args[@]+"${xcode_args[@]}"}"
   ) || { echo "Ghostty.app build failed." >&2; exit 1; }
 
   local built="$src/macos/build/Release/Ghostty.app"
@@ -720,7 +772,7 @@ mash_build_plugins() {
   # defaults/fresh/plugins/packages/mash-image-popup opens a Herdr pane with
   # `--plugin image-popup`, so leaving the Herdr half out registered that pane
   # from the build machine's source checkout and broke show_file anywhere else.
-  for name in cache-hit dev-tab fingers fork-from-message mash-orchestration \
+  for name in cache-hit dev-tab reopen-tab fingers mash-orchestration \
     image-popup pr-watch-focus; do
     mash_copy_tree "$src/$name" "$plugins/$name"
   done
@@ -760,6 +812,23 @@ mash_build_plugins() {
   mash_clone_pinned herdr.auto-title \
     https://github.com/kryptamine/herdr-auto-title.git "$work/src/auto-title"
   mash_copy_tree "$work/src/auto-title" "$plugins/herdr.auto-title"
+  # Mash: a tab whose agent needs the user reads "● 8 · <title>" -- waiting on an
+  # answer, or finished a turn nobody has looked at yet. Auto Title has no badge
+  # of its own, and a label written by anything but the plugin is claimed as the
+  # user's own rename and locked for good, so the mark has to be part of the
+  # label it writes. The patch carries its own Go test, run here: a pin that
+  # moves lands on a build that fails, not on a quiet no-op.
+  if ! patch -p1 -d "$plugins/herdr.auto-title" \
+    <"$root/packaging/patches/herdr-auto-title-attention.patch"; then
+    echo "attention patch did not apply. Leaving dist/Mash.app in place." >&2
+    exit 1
+  fi
+  if ! (cd "$plugins/herdr.auto-title" &&
+    env GOCACHE="$work/gocache" GOMODCACHE="$work/gomod" GOPATH="$work/gopath" \
+      go test ./internal/resolver/); then
+    echo "attention patch did not pass its test. Leaving dist/Mash.app in place." >&2
+    exit 1
+  fi
   (cd "$plugins/herdr.auto-title" && mash_go "$plugins/herdr.auto-title" \
     -o herdr-auto-title ./cmd/herdr-auto-title)
 
@@ -784,6 +853,18 @@ mash_build_plugins() {
       https://github.com/dot/herdr-terminal-notifier.git "$work/src/notifier"
     mash_copy_tree "$work/src/notifier" "$plugins/dot.terminal-notifier"
     local notifier="$plugins/dot.terminal-notifier/assets/HerdrNotify.app"
+    # The plugin ships its terminal-notifier executable for arm64 only. A target
+    # for which the manifest pins its own build (macos-amd64) gets that one in
+    # the same bundle, so the notifier keeps working there. The re-signing below
+    # replaces the plugin's stale _CodeSignature either way.
+    if mash_assets components "$target" | grep -qx terminal-notifier; then
+      mash_fetch_pinned terminal-notifier "$target" "$work/notifier-bin" || {
+        echo "could not stage terminal-notifier for $target" >&2
+        exit 1
+      }
+      cp "$work/notifier-bin/terminal-notifier" "$notifier/Contents/MacOS/terminal-notifier"
+      chmod 755 "$notifier/Contents/MacOS/terminal-notifier"
+    fi
     local plist="$notifier/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.mash.notifications' "$plist"
     # Notification Center draws the alert's name and icon from the bundle that
@@ -909,7 +990,7 @@ mash_install_skills() {
     ;;
   esac
   mkdir -p "$pi/skills" "$pi/agents" "$pi/extensions" "$pi/scripts" \
-    "$cfg/references/model-tiers"
+    "$cfg/references"
   for name in "$src/src/skills"/*; do
     [ -d "$name" ] || continue
     destskill="$pi/skills/$(basename "$name")"
@@ -939,7 +1020,7 @@ mash_install_skills() {
   rm -rf "$pi/agents"
   mkdir -p "$pi/agents"
   tar -C "$src/src/agents" --exclude '.git' -cf - . | tar -C "$pi/agents" -xf -
-  cp "$src/references/model-tiers/model-tiers.md" "$cfg/references/model-tiers/model-tiers.md"
+  cp "$src/references/model-tiers/model-tiers.md" "$cfg/references/model-tiers.md"
   cp "$src/references/markdown-rendering.md" "$cfg/references/markdown-rendering.md"
   mash_write_pi_guidance "$pi/AGENTS.md"
   mash_write_append_system "$src" "$pi/APPEND_SYSTEM.md"
@@ -1001,6 +1082,16 @@ mash_install_skills() {
     mash_require_text "$pi/skills/mash-sentrux/SKILL.md" 'absolute path' \
       "mash-sentrux does not require an absolute Sentrux scan path"
   fi
+  # These skills stop unless the tool reports exactly the version the skills
+  # release pins, so a Mash pin that moves alone leaves the skill refusing to
+  # run. Move both pins together: here and in mash-programming-skills.
+  local tool want
+  for tool in agent-browser cua-driver; do
+    [ -f "$pi/skills/$tool/SKILL.md" ] || continue
+    want="$(mash_version "$tool")" || exit 1
+    mash_require_text "$pi/skills/$tool/SKILL.md" "is not \`$want\`" \
+      "the $tool skill requires a version other than Mash's pin $want"
+  done
   [ -d "$pi/agents" ] || {
     echo "agents were not staged" >&2
     exit 1
@@ -1022,6 +1113,16 @@ mash_install_skills() {
       exit 1
     }
   done
+  # Chrome DevTools is deliberately not among them. Pi holds a stdio MCP server
+  # for the whole session, which cost every session a Node runtime, a telemetry
+  # watchdog and eventually a browser for a diagnostic that runs a few times a
+  # month. The chrome-devtools skill runs the same engine through
+  # bin/mash-chrome-devtools, starting a server for one diagnostic and stopping
+  # it afterwards.
+  if grep -q '"chrome-devtools"' "$pi/mcp.json"; then
+    echo "mcp.json configures chrome-devtools as a session-long MCP server" >&2
+    exit 1
+  fi
   # GitHub's MCP is added per user by mash-github-mcp after sign-in, never
   # shipped. What must never ship is a credential, so look for the token
   # shapes themselves rather than the word "github".
@@ -1059,6 +1160,15 @@ mash_install_skills() {
       exit 1
     }
   done
+  # The daemon holds about 1.3 GiB while it runs. A zero idle timeout, which is
+  # what Mash shipped first, means it never gives that back: it stays resident
+  # for as long as the app is open, however long ago the last recall ran. Guard
+  # the shipped value, because a silent 0 only ever shows up as memory that
+  # never returns.
+  if ! grep -qE '^HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT=[1-9][0-9]*$' "$cfg/hindsight-embed.env"; then
+    echo "the Hindsight config does not let the daemon exit when idle" >&2
+    exit 1
+  fi
   # Every hindsight call must go through Mash's own shim. A bare name at the
   # start of a command would resolve to the owner's install, which sits on the
   # inherited PATH.
@@ -1286,6 +1396,12 @@ repls = (
     (b'"${HOME}/.hindsight/embed"', b'"${MASH_DATA_DIR:-$HOME/.mash}/.hindsight/embed"'),
     (b'port="${port:-8888}"', b'port="${port:-8998}"'),
     (b" (prepend `~/.local/bin` to PATH)", b""),
+    # The chrome-devtools skill names the path install.sh writes for the other
+    # harnesses. Mash puts that wrapper on MASH_BIN instead and leaves
+    # ~/.local/bin to the owner, so name the command rather than a directory
+    # Mash never uses there -- and that the staging gate below rejects for the
+    # same reason as the hindsight paths above.
+    (b"(as `~/.local/bin/mash-chrome-devtools`)", b"(as `mash-chrome-devtools`), on `MASH_BIN`"),
     (b"; PATH includes `${HOME}/.local/bin`", b""),
     # Sentrux's MCP server is one long-lived process with its own working
     # directory, so a relative path is resolved against that, not against the
@@ -1511,34 +1627,10 @@ MASH_HINDSIGHT
         "--tools",
         "core,network,debug"
       ]
-    },
-    "chrome-devtools": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "chrome-devtools-mcp@__MASH_CHROME_DEVTOOLS_MCP__",
-        "--categoryInput=false",
-        "--categoryEmulation=false",
-        "--categoryNetwork=false",
-        "--categoryPerformance=false",
-        "--memoryDebugging=true",
-        "--isolated=true"
-      ]
     }
   }
 }
 EOF
-  # The heredoc is quoted so nothing in it expands by accident; the one pinned
-  # version is substituted afterwards, from the manifest.
-  local chrome_pin
-  chrome_pin="$(mash_version chrome-devtools-mcp)" || exit 1
-  # BSD and GNU sed disagree about -i, so write through a temporary file.
-  sed "s/__MASH_CHROME_DEVTOOLS_MCP__/$chrome_pin/" "$pi/mcp.json" >"$pi/mcp.json.tmp" &&
-    mv "$pi/mcp.json.tmp" "$pi/mcp.json"
-  grep -q "chrome-devtools-mcp@$chrome_pin" "$pi/mcp.json" || {
-    echo "mcp.json does not name the pinned chrome-devtools-mcp" >&2
-    exit 1
-  }
 }
 
 # Seeded to ~/.mash/.hindsight/embed on first launch. Never carries a secret:
@@ -1550,7 +1642,12 @@ mash_write_hindsight_config() {
 # Seeded by Mash. `hindsight-embed configure` rewrites this file in place.
 
 HINDSIGHT_EMBED_BANK_ID=default
-HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT=0
+# The daemon holds roughly 1.3 GiB while it runs, and a warm-start brings it
+# back for the next session, so it only needs to survive the gaps inside real
+# work: 15 minutes is longer than a task's thinking pause and shorter than the
+# rest of a day spent outside Mash. Zero, the old value, meant "never exit",
+# which kept that allocation for as long as any window stayed open.
+HINDSIGHT_EMBED_DAEMON_IDLE_TIMEOUT=900
 
 # Retain and recall work with no LLM at all; only `reflect` needs one. Keeping
 # the provider at `none` means no key has to leave this app.

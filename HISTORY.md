@@ -1,6 +1,200 @@
 # Changelog
 
 
+## 0.5.3 (2026-11-20)
+
+### Fixed
+
+* Keep wizard keystrokes during Linux resize. [Luis Alejandro Martínez Faneyth]
+
+* Start Pi promptly in new workspaces. [Luis Alejandro Martínez Faneyth]
+
+* Restore Fresh cleanly after tab parking. [Luis Alejandro Martínez Faneyth]
+
+
+## 0.5.2 (2026-11-15)
+
+### Added
+
+* Show image thumbnails when pasting into the prompt. [Luis Alejandro Martínez Faneyth]
+
+
+### Changed
+
+* Make release-preflight build, lint and test before a release. [Luis Alejandro Martínez Faneyth]
+
+* Fork from Message now runs on Pi's own /fork. [Luis Alejandro Martínez Faneyth]
+
+* Open the image popup as a centred popup at 40%. [Luis Alejandro Martínez Faneyth]
+
+
+### Fixed
+
+* Wait for complete wizard preview pages. [Luis Alejandro Martínez Faneyth]
+
+* Build the commit the manifest pins, not the branch's tip. [Luis Alejandro Martínez Faneyth]
+
+* Keep preview exit 3 out of frame() hang checks. [Cursor Agent]
+
+* Harden wizard preview language loop on loaded macOS CI. [Cursor Agent]
+
+* Re-anchor the workspace patch #79 broke. [Luis Alejandro Martínez Faneyth]
+
+* Refit the shared editor when a dev tab is shown. [Luis Alejandro Martínez Faneyth]
+
+* Create the directory for a new workspace path. [Luis Alejandro Martínez Faneyth]
+
+* Restore the fork picker the manifest rewrite dropped. [Luis Alejandro Martínez Faneyth]
+
+* Point the fork chords at the plugin's real actions. [Luis Alejandro Martínez Faneyth]
+
+* Recognize the shell behind a startup timer. [Luis Alejandro Martínez Faneyth]
+
+* Keep background refreshes retryable. [Luis Alejandro Martínez Faneyth]
+
+* Confirm editor recovery before forgetting it. [Luis Alejandro Martínez Faneyth]
+
+
+### Other
+
+* Test(herdr-workspace): call zoxide stub directly in unit tests. [Cursor Agent]
+
+
+## 0.5.1 (2026-11-13)
+
+### Fixed
+
+* Find the layout builder without trusting PATH. [Luis Alejandro Martínez Faneyth]
+
+* Keep a stayed terminal reply from eating a pane's launch. [Luis Alejandro Martínez Faneyth]
+
+
+## 0.5.0 (2026-11-13)
+
+### Added
+
+* Name tabs after the work, and mark the ones that need you. [Luis Alejandro Martínez Faneyth]
+
+* Reopen a closed tab and quit-and-stop sessions. [Luis Alejandro Martínez Faneyth]
+
+
+### Changed
+
+* Show each agent the title of its own tab. [Luis Alejandro Martínez Faneyth]
+
+* Reconcile Auto Title 0.20 with Mash's tab naming and attention marks. [Luis Alejandro Martínez Faneyth]
+
+* Ship Mash Programming Skills 0.6.2. [Luis Alejandro Martínez Faneyth]
+
+* Ship Mash Programming Skills 0.6.1 with its new tool pins. [Luis Alejandro Martínez Faneyth]
+
+* Update Hindsight to 1.2.0. [Luis Alejandro Martínez Faneyth]
+
+* Update reviewr to 0.49.1 and auto-title to 0.20.0. [Luis Alejandro Martínez Faneyth]
+
+* Update Fresh to 0.5.7. [Luis Alejandro Martínez Faneyth]
+
+* Update Pi to 1.5.0 and pi-subagents to 0.85.0. [Luis Alejandro Martínez Faneyth]
+
+* Update Herdr, lazygit, atuin and pinned dev tools. [Luis Alejandro Martínez Faneyth]
+
+* Move the Ghostty fork pin to 3235c50. [Luis Alejandro Martínez Faneyth]
+
+* Keep dev tabs cheap, and hide the command that starts them. [Luis Alejandro Martínez Faneyth]
+
+
+### Fixed
+
+* Ship the Fresh source archive the pin names. [Luis Alejandro Martínez Faneyth]
+
+* Never leave a pane waiting for a launch that never comes. [Luis Alejandro Martínez Faneyth]
+
+* Give session exit and update shutdown one lifecycle. [Luis Alejandro Martínez Faneyth]
+
+* Reach a tab's shared editor from show_file and the palette. [Luis Alejandro Martínez Faneyth]
+
+* Launch a dev tab in its own directory's Fresh editor. [Luis Alejandro Martínez Faneyth]
+
+* Park dev panes only after an idle hour. [Luis Alejandro Martínez Faneyth]
+
+* Refresh workspace badges on startup. [Luis Alejandro Martínez Faneyth]
+
+* Keep Pi cache cleanup inside Mash's data folder. [Luis Alejandro Martínez Faneyth]
+
+* Remove the folders a dropped default leaves empty. [Luis Alejandro Martínez Faneyth]
+
+* Refuse a build whose tool pins disagree with the skills. [Luis Alejandro Martínez Faneyth]
+
+* Keep Hindsight recall's date filter working. [Luis Alejandro Martínez Faneyth]
+
+* Move edited Pi settings onto the bundled Pi packages. [Luis Alejandro Martínez Faneyth]
+
+* Relink Fork from Message, and find Pi's module in Mash. [Luis Alejandro Martínez Faneyth]
+
+
+### Other
+
+* Fix(ci): bump pr-watch-focus to 0.2.1 after poll.sh changes. [Cursor Agent]
+
+* Merge origin/develop: Fresh 0.5.7, Herdr 0.9.5, and the pin upgrade. [Luis Alejandro Martínez Faneyth]
+
+* Bump fork-from-message plugin to 0.2.1 after content changes. [Cursor Agent]
+
+* Test(mash-chrome-devtools): wait for install lock in fake contention path. [Cursor Agent]
+
+
+## 0.4.1 (2026-11-10)
+
+### Fixed
+
+* Finish a macOS update when shutdown is slow. [Luis Alejandro Martínez Faneyth]
+
+
+## 0.4.0 (2026-11-09)
+
+### Added
+
+* Show macOS update progress in a window outside the app. [Luis Alejandro Martínez Faneyth]
+
+* Build and publish a DMG for each Mac architecture. [Luis Alejandro Martínez Faneyth]
+
+* Pick the update asset for the Mac's own architecture. [Luis Alejandro Martínez Faneyth]
+
+* Document building Mash on Intel Macs. [Francisco Zapata]
+
+* Disable updates in builds that have no release channel. [Francisco Zapata]
+
+* Build Mash for Intel Macs (macos-amd64). [Francisco Zapata]
+
+* Mash runs in 15 languages. [Luis Alejandro Martínez Faneyth]
+
+* Menu items and keys for every Mash action. [Luis Alejandro Martínez Faneyth]
+
+
+### Fixed
+
+* Retry signing when Apple's timestamp service is unavailable. [Luis Alejandro Martínez Faneyth]
+
+* Build Ghostty without Zig's unreliable git client. [Luis Alejandro Martínez Faneyth]
+
+* Give each macOS artifact upload its own name. [Luis Alejandro Martínez Faneyth]
+
+* Correct the Intel build notes for the current fork. [Luis Alejandro Martínez Faneyth]
+
+* Keep the setup summary's counts translated after the rebase. [Luis Alejandro Martínez Faneyth]
+
+* Skip tools that do not exist for the platform instead of failing setup. [Francisco Zapata]
+
+* Pin the Ghostty fork with complete menus. [Luis Alejandro Martínez Faneyth]
+
+
+### Other
+
+* Fix(wizard): drain gh output before reporting sign-in failure. [Cursor Agent]
+
+* Fix: language isolation and locale-robustness tests for CI. [Cursor Agent]
+
+
 ## 0.3.0 (2026-11-04)
 
 ### Added

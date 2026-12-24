@@ -26,6 +26,16 @@
  * lists the tab's panes, and the first whose foreground process is `fresh` is
  * the editor. That is the same resolution telescope-files uses for cmd+p.
  *
+ * Which daemon to open the file in depends on how that editor was started. A
+ * private one -- a bare `fresh`, a telescope or sesh pane -- runs as a daemon
+ * named after its own pid, so that pid names the editor exactly and keeps the
+ * file out of a neighbour's. A dev tab instead attaches to the directory's
+ * shared editor, created by a tab that is usually not this one, so its pid
+ * matches nothing here and the pane's directory is the handle that reaches it.
+ * Either way the file lands in the editor beside this pane; with a shared editor
+ * it also appears in every other dev tab on that directory, which is the point
+ * of sharing one.
+ *
  * If an internal viewer is unavailable, report that nothing was shown;
  * do not open an external application or describe the file instead.
  */
@@ -36,13 +46,17 @@ import { basename, extname, isAbsolute, resolve } from "node:path";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { t } from "./lib/mash-i18n.ts";
 
-// Raster formats only. SVG is deliberately absent: it is XML, and the image
-// popup decodes with `viu`, which rejects it outright
-// (`Unsupported(PathExtension("svg"))`). It is listed as text below, where the
-// editor shows the markup the person can actually read and edit.
+// Raster formats only, and only the ones the pinned `viu` (1.6.1) decodes.
+// SVG is deliberately absent: it is XML, and the image popup decodes with
+// `viu`, which rejects it outright (`Unsupported(PathExtension("svg"))`). It is
+// listed as text below, where the editor shows the markup the person can
+// actually read and edit. AVIF is absent for the same reason one step worse:
+// the shipped viu reports `Unsupported(Exact(Avif))`, so a popup could only
+// show an error. Re-add a format only after probing the bundled viu for it.
 const IMAGE_EXTENSIONS = new Set([
-	"png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "ico", "avif",
+	"png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "ico",
 ]);
 
 const TEXT_EXTENSIONS = new Set([
@@ -170,6 +184,42 @@ async function freshSessionFor(paneId: string): Promise<string | undefined> {
 	return match ? match[0] : undefined;
 }
 
+/** The directory a pane's Fresh was opened in, or undefined when unreadable. */
+async function paneCwd(paneId: string): Promise<string | undefined> {
+	const got = await run(herdrBin(), ["pane", "get", paneId], { timeoutMs: 5000 });
+	if (got.code !== 0) return undefined;
+	try {
+		const cwd = JSON.parse(got.stdout)?.result?.pane?.cwd;
+		return typeof cwd === "string" && cwd.trim() ? cwd.trim() : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Open a text file in the directory's shared editor.
+ *
+ * A dev tab's Fresh attaches to one daemon per directory rather than running its
+ * own, and that daemon is named after whichever client happened to create it --
+ * a tab that is usually not this one. So no `local-<pid>` name derived from this
+ * pane exists to find, which is the case this fallback covers. The session
+ * name "." means "the daemon for this directory", which is the shared one. An
+ * empty name is NOT that: Fresh reads it as a session literally named "", and
+ * open-file then spawns a hidden daemon nobody is looking at.
+ *
+ * Undefined when the pane's directory cannot be read, so the caller reports
+ * "not shown" instead of guessing at an editor.
+ */
+async function openInSharedEditor(paneId: string, location: string) {
+	const cwd = await paneCwd(paneId);
+	if (!cwd) return undefined;
+	return run(freshBin(), ["--cmd", "daemon", "open-file", ".", location], {
+		cwd,
+		env: process.env,
+		timeoutMs: 10_000,
+	});
+}
+
 function classify(path: string): "image" | "text" | "other" {
 	const ext = extname(path).slice(1).toLowerCase();
 	if (IMAGE_EXTENSIONS.has(ext)) return "image";
@@ -187,7 +237,7 @@ function freshLocation(path: string, note: string | undefined, line?: number): s
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "show_file",
-		label: "Show file to the person",
+		label: t("pi.show-file.label"),
 		description:
 			"Show a file to the person you are working for, instead of describing it. " +
 			"Text opens in the Fresh editor beside this pane with an optional note; an image opens as a vertical split with real pixels; other files are not shown. No external app is opened. " +
@@ -213,21 +263,22 @@ export default function (pi: ExtensionAPI) {
 
 		async execute(_toolCallId, params) {
 			const raw = typeof params.path === "string" ? params.path.trim() : "";
-			if (!raw) return textResult("show_file needs a path.", true);
+			if (!raw) return textResult(t("pi.show-file.needs-path"), true);
 
 			const path = isAbsolute(raw) ? raw : resolve(process.cwd(), raw);
-			if (!existsSync(path)) return textResult(`No such file: ${path}`, true);
-			if (statSync(path).isDirectory()) return textResult(`${path} is a directory, not a file.`, true);
+			if (!existsSync(path)) return textResult(t("pi.show-file.no-such-file", { path }), true);
+			if (statSync(path).isDirectory()) return textResult(t("pi.show-file.is-directory", { path }), true);
 
 			const kind = classify(path);
 			const name = basename(path);
+			const note = params.note ? ` (${params.note})` : "";
 
 			// --- images: a vertical split with real pixels -------------------
 			// Fresh cannot render these, so there is no point looking for an
 			// editor. The popup plugin draws the picture in its own pane.
 			if (kind === "image") {
 				const target = (await freshPaneBeside()) || selfPaneId();
-				if (!target) return textResult(`Not shown: no Herdr pane available for ${name}.`, true);
+				if (!target) return textResult(t("pi.show-file.not-shown-no-pane", { name }), true);
 				const opened = await run(herdrBin(), [
 					"plugin", "pane", "open",
 					"--plugin", "image-popup",
@@ -239,38 +290,38 @@ export default function (pi: ExtensionAPI) {
 					"--focus",
 				], { timeoutMs: 10_000 });
 				if (opened.code !== 0) {
-					const detail = opened.stderr.trim() || opened.stdout.trim();
-					return textResult(`Not shown: could not open ${name} in Herdr (${detail || "no reason given"}).`, true);
+					const detail = opened.stderr.trim() || opened.stdout.trim() || t("pi.show-file.no-reason");
+					return textResult(t("pi.show-file.not-shown-herdr", { name, detail }), true);
 				}
-				return textResult(
-					`Shown: ${name} is open in a vertical split beside the editor, at real resolution.` +
-						(params.note ? ` (${params.note})` : ""),
-				);
+				return textResult(t("pi.show-file.shown-image", { name }) + note);
 			}
 
 			// --- text: the Fresh editor beside this pane --------------------
 			if (kind === "text") {
 				const pane = await freshPaneBeside();
-				if (!pane) return textResult(`Not shown: no Fresh editor in this tab for ${name}.`, true);
+				if (!pane) return textResult(t("pi.show-file.not-shown-no-editor", { name }), true);
+				const location = freshLocation(path, params.note, params.line);
+				// The pid-named session first: it pins the file to THIS pane's
+				// editor, and only a private editor has one. A dev tab shares the
+				// directory's daemon instead, so nothing matches its pid and the
+				// directory is the only handle left.
 				const session = await freshSessionFor(pane);
-				if (!session) return textResult(`Not shown: Fresh daemon unavailable for ${name}.`, true);
-				const opened = await run(freshBin(), [
-					"--cmd", "daemon", "open-file", session, freshLocation(path, params.note, params.line),
-				], {
-					env: process.env,
-					timeoutMs: 10_000,
-				});
+				const opened = session
+					? await run(freshBin(), ["--cmd", "daemon", "open-file", session, location], {
+							env: process.env,
+							timeoutMs: 10_000,
+						})
+					: await openInSharedEditor(pane, location);
+				if (!opened) return textResult(t("pi.show-file.not-shown-daemon", { name }), true);
 				if (opened.code !== 0) {
-					return textResult(`Not shown: could not open ${name} in Fresh (${opened.stderr.trim() || "no reason given"}).`, true);
+					const detail = opened.stderr.trim() || t("pi.show-file.no-reason");
+					return textResult(t("pi.show-file.not-shown-fresh", { name, detail }), true);
 				}
-				return textResult(
-					`Shown: ${name} is open in the Fresh editor beside this pane.` +
-						(params.note ? ` (${params.note})` : ""),
-				);
+				return textResult(t("pi.show-file.shown-text", { name }) + note);
 			}
 
 			// --- anything else: no internal viewer ----------------------------
-			return textResult(`Not shown: no internal viewer for ${name}.`, true);
+			return textResult(t("pi.show-file.not-shown-other", { name }), true);
 		},
 	});
 }

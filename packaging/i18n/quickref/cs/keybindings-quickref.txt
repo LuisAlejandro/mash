@@ -1,0 +1,41 @@
+── Pracovní prostory ──                                     ── Agenti ──
+  ⌘⌃N        Nový pracovní prostor (profil rozvržení)         ⌃⇧↑ / ⌃⇧↓  Předchozí / další agent
+  ⌘⌃⇧N       Nový pracovní strom (profil rozvržení)           ⌃⇧1-9      Zaměřit agenta N
+  ⌘⌃R        Přejmenovat pracovní prostor                     Esc        Přerušit
+  ⌘⌃W        Zavřít pracovní prostor                          ⌃C         Vymazat / ukončit
+  ⌘⌃⌫        Odebrat pracovní strom                           ⇧Tab       Přepnout úroveň uvažování
+  ⌘⌃[ / ⌘⌃]  Předchozí / další pracovní prostor               ⌃O         Rozbalit výstup nástroje
+  ⌘⌃1-9      Přepnout na pracovní prostor N                   ⌃P         Přepnout modely
+  ⌘⌃G        Přejít (navigace relací)                         ⌃G         Externí editor
+  ⌘⌃O        Výběr pracovního prostoru (relace / prostory)    ⌃⇧F        Hledat v záznamu
+── Karty ──                                                   ⌥↵         Zařadit navazující zprávu
+  ⌘T / ⌘⇧N   nová karta vývoje (editor + agent)               ⌃⌥Z        Diktování (Pi Voice)
+  ⌘⌥T / ⌘⌥N  nová karta agenta
+  ⌘⇧R        nová karta revize (diff + agent)               ── Doplňky ──
+  ⌘⇧T        znovu otevřít zavřenou kartu
+  ⌘⇧`        nová karta jednoduchého shellu                   ⌃⇧G        Správa verzí
+  ⌘⇧[ / ⌘⇧]  Předchozí / další karta                          ⌘⇧O        Stav kontejnerů
+  ⌘⇧1-9      Přepnout na kartu N                              ⌘⌥P        Úryvky (spuštění)
+  ⌘⇧M        Přejmenovat kartu                                ⌘P         Hledání souborů
+  ⌘⇧W        Zavřít kartu                                     ⌘⇧P        Paleta příkazů
+  ⌘⌥⇧[       Přesunout kartu doleva                           ⌘⌥⇧F       Hledat v souborech a akcích
+  ⌘⌥⇧]       Přesunout kartu doprava                          ⌘⌥L        Hledání v relacích
+── Panely ──                                                  ⌘K / ⌘L    Poznámka -- zachytit / vložit
+  ⌘⌥← ↓ ↑ →  Zaměřit panel vlevo / dolů / nahoru / vpravo     ⌘⇧L        Poznámka -- spravovat
+  ⌘⌥[ / ⌘⌥]  Předchozí / další panel                          ⌥G         Vybrat odkaz nebo ID
+  ⌘⌥\ ⌘⌥-    Rozdělit svisle / vodorovně                      ⌘⇧X        Správce pluginů
+  ⌘⌥W        Zavřít panel                                     ⌘⌥Y        Odbočit agenta ze zprávy
+  ⌘⌥Z        Zvětšit panel                                    ⌘⌥⇧Y       Rozvětvit agenta vedle panelu
+  ⌘⌥R        Změna velikosti                                  ⌘⌃Y        Rozvětvit agenta do nového pracovního prostoru
+  ⌘⌥K        Vymazat panel
+                                                            ── Globální ──
+── Editor ──                                                  ⌘⇧I        Nápověda
+  ⌘O         Otevřít soubor                                   ⌘I         Nastavení
+  ⌘S         Uložit                                           ⌘U         Odpojit
+                                                              ⌘⌥Q        Ukončit a zastavit relace
+  ⌘F         Najít / nahradit ve vyrovnávací paměti           ⌘R         Znovu načíst nastavení
+  ⌘⇧F        Najít / nahradit v souborech                     ⌘Y         Otevřít cíl oznámení
+  ⌘⇧E        Přepnout průzkumník souborů                      ⌘B         Přepnout postranní panel
+  ⌘D         Kurzor na další shodu                            ⌘⇧U        Zkontrolovat aktualizace
+  ⌘⌥C        Kopírovat cestu k souboru
+  ⌥⇧↓        Duplikovat řádek

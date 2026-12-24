@@ -135,6 +135,22 @@ class BuildScriptContractTest(unittest.TestCase):
 
 
 class FreshPatchParityTest(unittest.TestCase):
+    def test_daemon_lifetime_is_owned_by_upstream(self):
+        carry = (PACKAGING / "carry.sh").read_text()
+        library = (PACKAGING / "lib.sh").read_text()
+        self.assertNotIn("fresh-daemon-idle-timeout", carry)
+        self.assertNotIn("FRESH_DAEMON_IDLE_TIMEOUT", library)
+        self.assertFalse((PACKAGING / "patches/fresh-daemon-idle-timeout.patch").exists())
+
+    def test_directory_entry_is_an_explicit_launcher_opt_in(self):
+        patch = (PACKAGING / "patches/fresh-daemon-explorer.patch").read_text()
+        self.assertIn('var("MASH_FRESH_DIRECTORY_ENTRY")', patch)
+        self.assertIn("ExplorerOnEntry::Directory", patch)
+        self.assertIn("editor.try_restore_workspace()", patch)
+        # The same opt-in keeps a dev tab off Auto Attach's single shared editor,
+        # which would make dev tabs in different projects mirror one screen.
+        self.assertIn("!mash_dev_tab && !attaches_elsewhere", patch)
+
     def test_both_builds_and_the_cache_use_one_ordered_patch_list(self):
         carry = (PACKAGING / "carry.sh").read_text()
         common = (PACKAGING / "build-common.sh").read_text()
@@ -146,11 +162,33 @@ class FreshPatchParityTest(unittest.TestCase):
         self.assertLess(patches.index("fresh-reveal-in-finder"), patches.index("fresh-explorer-clipboard"))
         for patch in patches:
             self.assertTrue((PACKAGING / "patches" / f"{patch}.patch").is_file())
+        # GPL-2.0 section 2(a) is discharged through the shipped source archive,
+        # and that notice is the only place a user learns what was changed. A
+        # patch added to the list but not to the notice is a silent disclosure
+        # gap -- which is how fresh-explorer-clipboard went unlisted for weeks.
+        notice = (PACKAGING / "fresh-gpl-notice.txt").read_text()
+        for patch in patches:
+            self.assertIn(f"{patch}.patch", notice)
         # Source presence check and the macOS apply loop both use the helper.
         self.assertEqual(2, carry.count("for name in $(mash_fresh_patches); do"))
         self.assertIn('patches="$(mash_fresh_patches)"', common)
         self.assertIn("for p in $patches", common)  # cache invalidation
         self.assertIn("for name in $patches", common)  # apply loop
+
+
+def resolved_extra_depends(build):
+    """extra_depends as the control file receives it.
+
+    The build script composes it from shell variables, so substitute every
+    $name with the name="..." assignment in the same script: the string inside
+    the .deb is what matters, not how it was assembled.
+    """
+    extra = re.search(r'extra_depends="([^"]+)"', build).group(1)
+    for name in set(re.findall(r"\$(\w+)", extra)):
+        assignment = re.search(rf'(?m)^{name}="([^"]+)"', build)
+        assert assignment, f"extra_depends uses ${name} but build-linux.sh never assigns it"
+        extra = extra.replace(f"${name}", assignment.group(1))
+    return extra
 
 
 class HostUtilityDependsTest(unittest.TestCase):
@@ -163,12 +201,7 @@ class HostUtilityDependsTest(unittest.TestCase):
     """
 
     def setUp(self):
-        self.build = (PACKAGING / "build-linux.sh").read_text()
-        # extra_depends composes $host_utilities, so resolve it the way the
-        # shell will: the string the control file receives is what matters.
-        utilities = re.search(r'host_utilities="([^"]+)"', self.build).group(1)
-        extra = re.search(r'extra_depends="([^"]+)"', self.build).group(1)
-        self.depends = extra.replace("$host_utilities", utilities)
+        self.depends = resolved_extra_depends((PACKAGING / "build-linux.sh").read_text())
 
     def test_every_host_utility_is_a_dependency(self):
         for package in ("git", "zoxide", "eza", "fzf", "fd-find", "bat",
@@ -215,6 +248,30 @@ class HostUtilityDependsTest(unittest.TestCase):
         files_rs = (PACKAGING / "plugins" / "telescope" / "src" / "files.rs").read_text()
         self.assertIn("TELESCOPE_FD", files_rs)
         self.assertIn("fdfind", files_rs)
+
+
+class FontDependsTest(unittest.TestCase):
+    """CJK and Thai text must not arrive as boxes on a fresh Linux install.
+
+    Mash speaks 15 languages, four of which need glyphs Ubuntu does not ship by
+    default (ja, ko, zh-CN and th). Ghostty falls back to fontconfig per missing
+    glyph, so the fonts themselves are the dependency: without them the wizard
+    and the terminal render tofu, and nothing tells the user to install fonts.
+    """
+
+    def setUp(self):
+        self.depends = resolved_extra_depends((PACKAGING / "build-linux.sh").read_text())
+
+    def test_cjk_and_thai_fonts_are_dependencies(self):
+        for package in ("fonts-noto-cjk", "fonts-thai-tlwg"):
+            with self.subTest(package=package):
+                self.assertIn(package, self.depends)
+
+    def test_fonts_reach_the_control_file(self):
+        # The composed value is only a dependency if the sed that renders
+        # control.in actually substitutes it into @EXTRA_DEPENDS@.
+        build = (PACKAGING / "build-linux.sh").read_text()
+        self.assertIn('s#@EXTRA_DEPENDS@#$extra_depends#', build)
 
 
 class SharedPayloadCatalogTest(unittest.TestCase):

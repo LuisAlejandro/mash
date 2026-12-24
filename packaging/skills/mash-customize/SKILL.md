@@ -69,6 +69,86 @@ installation and startup. The choice is stored in
 `~/.mash/setup/skills-choice`; upgrading never silently removes files from an
 existing installation.
 
+## Language
+
+Set `~/.mash/setup/language` to one line:
+
+```text
+language=<code>
+```
+
+Supported codes and names: `bg` Български, `cs` Čeština, `de` Deutsch,
+`en` English, `es` Español, `fr` Français, `it` Italiano, `ja` 日本語,
+`ko` 한국어, `pt-BR` Português (Brasil), `ru` Русский, `th` ไทย,
+`uk` Українська, `vi` Tiếng Việt, `zh-CN` 简体中文.
+
+The setting takes effect on the next launch. Herdr UI, Pi's own interface,
+third-party CLI tools, and language servers stay in English.
+
+## Dev tabs and their shared editor
+
+A dev tab is Fresh on the left and Pi on the right. Its Fresh attaches to **one
+editor per directory** (`fresh -a`) rather than starting its own, so every dev
+tab on the same directory shows the same buffers — that is why a file opened
+from any of them, by hand or by `show_file`, appears in all of them. Different
+directories get different editors, and worktrees are different directories.
+
+The consequences worth knowing before changing anything here:
+
+- **The panes of a workspace's dev tabs must stay the same size.** A Fresh
+  daemon draws one grid for every terminal attached to it. Fresh 0.5.7 lets the
+  last-used client size it, so a wider tab would letterbox and a narrower one would wrap its lines
+  until the menu bar scrolled away. `bin/mash-fresh-split-sync` subscribes to
+  Herdr's `layout.updated` and copies the ratio of the tab you dragged to the
+  others, which is why resizing one dev tab resizes them all; `zoom` is undone
+  on these panes for the same reason. It also refits on `tab.focused` and
+  `workspace.focused`: showing a tab claims nothing in Fresh, so it signals that
+  pane's own client (`SIGWINCH`), which hands it the grid and, with
+  `fresh-resize-full-render.patch`, produces a clear and a full paint instead of
+  a diff that cannot repair a screen drawn at another size.
+- **Only dev tabs attach.** A dev tab is the left pane of a tab split once, left
+  to right — however it was made: cmd+t, the + button, telescope, sesh, or a
+  tab restored from before the shared editor existed. Other layouts keep their
+  previous launch behaviour; manually running `fresh` still follows the user's
+  `auto_attach` preference. A pane is marked
+  `mash-fresh-daemon` when it attached, and that tag is the only thing the sync
+  and the parker act on. Old `herdr-fresh-pane .` resumes upgrade automatically
+  in this layout and record the explicit `--daemon` command for later starts.
+  Mash does not merge old snapshots or recovery entries: Fresh restores its own
+  selected workspace. Some previously open saved files may need reopening, and
+  separate editor layouts become one shared layout. Source files are not changed
+  by this transition; unsaved recovery remains Fresh's responsibility.
+- **An automatically launched pane starts in a quiet shell.** `mash-startup-shell`
+  hides the prompt, echo and the typed launch command, so a new or restored dev
+  tab shows the loader instead of a shell that visibly runs `pi`; `mash-shell`
+  hands an ordinary shell tab straight to the user's normal shell. Removing it
+  brings back the visible prompt and command during startup.
+- **Idle tabs are parked.** `bin/mash-dev-tab-park` stops the agent, and detaches
+  the editor, after a full idle hour — never a working or
+  approval-blocked one — and wakes it on `tab.focused`. Agents resume from their
+  session file; a detached editor re-attaches. Fresh 0.5.7 keeps its daemon,
+  language servers, terminals and embedded agents alive after the last client
+  detaches. Mash does not impose an idle kill: buffer recovery cannot preserve
+  running terminal commands. Parking saves the Pi process and its tools, but
+  does not promise to release the shared editor's language servers.
+  Dev-tab launches explicitly request Fresh's directory-entry explorer policy;
+  unrelated daemon launches retain their upstream defaults.
+
+## Session lifecycle and agent titles
+
+Normal window close and Quit detach; they do not terminate agents or Fresh
+work. Quit and Stop Sessions first asks Herdr to save and stop, then uses
+`mash-session-stop` to end detached helpers and request Fresh's normal shutdown.
+The macOS updater invokes that same cleanup before its final owned-process
+check; an unresponsive Fresh daemon blocks replacement rather than being
+forcibly killed. Full session shutdown intentionally ends embedded commands.
+The split sync and parker exit when their Herdr connection closes, releasing
+their singleton locks so obsolete code cannot attach to a later server.
+
+The Agents panel's title row uses Herdr's `tab` token, not the agent terminal's
+independent title. It follows Auto Title and manual tab renames. As with other
+seeded configuration, user-edited sidebar layouts remain the user's choice.
+
 ## Mash Terminal menus
 
 The menu bar (macOS) and the titlebar menu (Linux) carry Mash's own commands,
@@ -185,21 +265,23 @@ A package resolves `@earendil-works/pi-coding-agent`, `pi-tui`, `pi-ai` and
 `typebox` to Mash's bundled copies through pi's extension loader, so a package
 that only peer-depends on pi installs small and runs against the pi Mash ships.
 
-**Shipped with Mash for everyone, at build time.** Edit two files in the
-repository and rebuild:
+**Shipped with Mash for everyone, at build time.** Edit these in the repository
+and rebuild:
 
-1. `packaging/build.sh` — the `npm install --global --prefix` list, with an
-   exact version.
-2. `packaging/defaults/pi/settings.json` — add `npm:<name>` to `packages`.
+1. `packaging/assets.json` — an `npm` component with `"install": "bundled"` and
+   an exact version, listed in `pinOrder`; then regenerate
+   `packaging/pins.txt` with `python3 packaging/assets.py pins`.
+2. `mash_pi_packages` in `packaging/build-common.sh` — add the component id.
+3. `packaging/defaults/pi/settings.json` — add `npm:<name>@<version>` to
+   `packages`, matching the manifest pin.
 
 Mash ships `pi-subagents`, `pi-ask-user`, `@krfantasy/pi-monokai-pro`,
 `pi-web-search` and `@earendil-works/pi-voice`. A package may bundle extensions,
 skills, prompts and themes together.
 
-`packaging/defaults/pi/node_modules` deliberately holds **one** package:
-`typebox`, imported at runtime by `extensions/mash-orchestration.ts`. Node
-resolves that import from the extension's directory upward, so it cannot reach
-pi's own nested copy under `node/lib/node_modules/`. Everything else about pi
+The agent directory has no `node_modules` of its own. Extensions such as
+`extensions/mash-orchestration.ts` import `typebox`, and pi's extension loader
+aliases that import to the copy bundled with pi. Everything else about pi
 resolves from the global prefix.
 
 ### Extensions
@@ -234,9 +316,16 @@ Mash ships one: `extensions/mash-hindsight-daemon.ts`, the session warm-start.
 
 ### MCP servers
 
-`~/.mash/pi/agent/mcp.json`. Mash ships `context7`, `sentrux`, `cua-driver`,
-`agent-browser` and `chrome-devtools`. Keep a token out of this file if the bundle
+`~/.mash/pi/agent/mcp.json`. Mash ships `context7`, `sentrux`, `cua-driver` and
+`agent-browser`. Keep a token out of this file if the bundle
 might ever be shared — a build assertion rejects a `github` entry.
+
+Chrome DevTools is deliberately absent. Pi holds a stdio MCP server for the
+whole session, so it cost every session a Node runtime, a telemetry watchdog and
+eventually a browser for a diagnostic that runs a few times a month. The
+`chrome-devtools` skill runs the same engine through `Resources/bin/mash-chrome-devtools`
+instead, starting a server for one audit or heap snapshot and stopping it
+afterwards.
 
 ### Instructions
 

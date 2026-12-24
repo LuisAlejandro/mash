@@ -7,16 +7,20 @@ Ctrl+Super instead, and workspace rename avoids Ctrl+Alt+Shift+R. Inside a pane
 the shell keeps every bare Ctrl chord (Ctrl+C, Ctrl+R, Ctrl+U) and Fresh keeps
 the editing ones.
 
+  Ctrl+Alt+Shift+K Clear pane
   Ctrl+Alt+W       Close pane
   Ctrl+Shift+W     Close tab
   Ctrl+Alt+Shift+W Close workspace
   Ctrl+Alt+U       Detach
+  Ctrl+Alt+Q       Quit and stop sessions
   Ctrl+Super+Down  Focus pane down
   Ctrl+Super+Left  Focus pane left
   Ctrl+Super+Right Focus pane right
   Ctrl+Super+Up    Focus pane up
   Ctrl+Alt+Shift+G Go to session
   Ctrl+Shift+I     Help
+  Alt+Shift+[      Move tab left
+  Alt+Shift+]      Move tab right
   Ctrl+Shift+Down  Next agent
   Ctrl+Alt+]       Next pane
   Ctrl+Tab         Next tab
@@ -41,7 +45,8 @@ the editing ones.
   Ctrl+Alt+Z       Zoom pane
 
   ── Launchers ──
-  Ctrl+Shift+T     new plain shell tab
+  Ctrl+Shift+T     Reopen closed tab
+  Ctrl+Shift+B     new plain shell tab
   Ctrl+Alt+T       new dev tab (editor + agent)
   Ctrl+Alt+Shift+T new agent tab
   Ctrl+Alt+P       File finder
@@ -58,7 +63,10 @@ the editing ones.
   Ctrl+Alt+Shift+E New worktree (layout profile)
   Ctrl+Alt+Shift+O Workspace picker
   Ctrl+Shift+P     Command palette
+  Ctrl+Alt+Shift+F Search files and actions
   Ctrl+Alt+Shift+Y Fork agent from message
+  Ctrl+Super+Y     Fork agent beside current pane
+  Ctrl+Super+Shift+Y Fork agent into new workspace
   Ctrl+Alt+Shift+L Session search
 
 Copy/paste: Ctrl+Shift+C / Ctrl+Shift+V, or the mouse. Fresh's own editing

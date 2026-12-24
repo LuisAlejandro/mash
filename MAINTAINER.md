@@ -24,17 +24,56 @@ From a **clean** `develop`:
 
 | Step | Command / skill |
 |------|-----------------|
+| Translations | `python3 scripts/translate.py` (**before** the gate) |
 | Interactive | `mash-release` (default **patch**; `minor` / `major` when needed) |
 | Manual | `make release-preflight` then `make release-patch` (or `-minor` / `-major`) |
 | Rollback | `VERSION=<version> make undo-release` |
 
-`make release-preflight` runs `scripts/preflight.sh`, which checks that every
-shipped script parses, that `VERSION`/.bumpversion.cfg/the tag agree, and that
-the release inputs are all present. The same script is the CI gate, so the two
-cannot drift. It needs no Apple tooling, no Docker and no network.
+`make release-preflight` runs `scripts/release-preflight.sh`, which proves the
+release on this Mac before anything is tagged, in this order:
 
-`make release-*` runs that same gate automatically before bumping anything, so a
-bad tree stops the release instead of producing a tag that only CI rejects.
+1. **Consistency** — `scripts/preflight.sh`: every shipped script parses,
+   `VERSION`/.bumpversion.cfg/the tag agree, the manifest and catalogs are valid,
+   the release inputs exist. This offline script is also the CI gate at the tag.
+2. **Lint and format** — `rustfmt --check` and clippy's correctness group on the
+   four Rust crates Mash owns, and ruff's error rules on Mash's Python. Held to
+   the clean baseline: the style backlogs (clippy ~90, ruff ~150) are not gated.
+3. **Tests** — `make test`, every suite.
+4. **Build** — `packaging/build.sh`, the real macOS app from the pinned upstreams
+   and Mash's patches, ad-hoc signed, then checked for its version and
+   `codesign --verify --deep --strict`. Log: `dist/release-preflight-build.log`.
+
+Expect about half an hour, most of it the build. It needs the network (the build
+fetches every pin), Xcode with the Metal toolchain, the Ghostty fork checkout and
+Zig 0.16.0 where `build.sh` looks for them, plus `ruff`. It needs no Docker and no
+Developer ID: signing and notarization stay in the release CI.
+
+`make release-*` runs this gate before creating the release branch or bumping
+anything, and refuses `MASH_PREFLIGHT_SKIP_BUILD=1`, so a tree that does not
+build stops the release instead of producing a tag only the artifact build
+rejects. Every failure of the first 0.5.2 attempts was in step 4.
+
+### Translations
+
+Every user-facing string Mash owns lives in `packaging/i18n/messages/<component>/`,
+one JSON catalog per language. English is the source of truth; the other 14 are
+generated, never written by hand:
+
+```bash
+python3 scripts/translate.py --dry-run   # list missing, stale or mismatched keys
+python3 scripts/translate.py             # translate them with the configured Pi model
+```
+
+**Order: translate, then `make release-preflight`.** The gate
+(`packaging/tests/test_i18n_catalog.py --check`) fails on a missing key, a stale
+entry (its English text changed after it was translated), a translation-only key,
+an empty value or a changed `{placeholder}`, so a release with incomplete
+catalogs never gets past preflight. `scripts/translate.py` imports that same
+check, so it repairs exactly what the gate would reject; it never edits
+`en.json`, and a rejected reply (malformed JSON, wrong keys, dropped
+placeholder) leaves every catalog byte-identical.
+
+Completeness is the gate, not review: translations ship unreviewed by design.
 
 **Linux integration before release.** Run Actions → Artifacts on the candidate branch with the tag field **empty**. This builds real Ubuntu payloads, then tests Fedora 45 (amd64 and arm64) and Arch (amd64). It does not publish releases, attestations, APT indices or AUR recipes. Inspect all three package jobs and complete the desktop checklist before enabling the repository variable `MASH_EXTENDED_LINUX=true`. Leave it unset to keep the Fedora and Arch jobs out of tagged releases.
 
@@ -70,6 +109,8 @@ defaults to its filename), so renaming or removing it makes `release.sh` poll fo
 preflight gate and the same macOS and Linux test matrix. The ruleset requires a check
 named `Tests`, which an aggregate job reports only when every platform passed.
 
+Winston PR maintenance approves eligible pull requests, repairs failing **Pull Request** checks, and arms GitHub auto-merge. The operator runbook is **maintainer-tools** `docs/winston-pr-maintenance.md`. `mash-qa`, `mash-lint`, and `mash-pr` do not merge or fix CI.
+
 ### Required secrets
 
 | Secret | Used for |
@@ -101,16 +142,21 @@ secrets and in the gitignored `.env` for local runs, never in a tracked file.
 
 ### What the build pulls in
 
-`artifacts.yml` pins all of it, so a release is reproducible: Zig `0.16.0`, the
+`packaging/assets.json` pins all of it, so a release is reproducible: the
 Ghostty fork at a fixed commit, the skills checkout pinned to a release tag
 (`mash-programming-skills`, required by the build), and the Metal Toolchain
-(downloaded per run, ~840 MB).
+(downloaded per run, ~840 MB). Zig `0.16.0` is the one pin still written in
+`artifacts.yml`, because it is a build-time tool rather than a manifest
+component.
 
-The skills repo cuts releases and tags them, so the pin is a tag (`SKILLS_REF`)
+The skills repo cuts releases and tags them, so the pin is a tag (`ref`)
 rather than a commit SHA: a tag names a released, tested
 state; a commit only names where a branch happened to be. Bumping the pin means
-cutting a release there first, then pointing `SKILLS_VERSION`/`SKILLS_REF` (and
-the matching values in `packaging/carry.sh` and `packaging/pins.txt`) at it.
+cutting a release there first, then updating `packaging/assets.json` and
+regenerating `packaging/pins.txt` with `python3 packaging/assets.py pins`. The
+workflow reads `repo`, `ref`, `commit` and `version` from the manifest through
+`python3 packaging/assets.py export`, so there is no second copy to move —
+`packaging/tests/test_assets.py` fails if one is ever restated in the workflow.
 
 ## Building the Linux package
 

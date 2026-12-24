@@ -6,7 +6,10 @@ source "$(dirname "$0")/lib.sh"
 home="$(mash_real_home)"
 bin_dir="$(cd "$(dirname "$0")" && pwd)"
 res="$(cd "$bin_dir/.." && pwd)"
+# Messages below come from the catalogs in the chosen language (lib.sh).
+mash_messages_bind "$home/.mash"
 export MASH_BIN="$bin_dir:$res/node/bin:$res/python/bin:$home/.mash/bin"
+
 # First-open setup. It is the only way to reach Herdr until it finishes: an
 # unfinished setup leaves no providers and no git identity,
 # and Herdr would then open on top of that as if Mash were ready. The wizard
@@ -21,9 +24,9 @@ if [ -x "$bin_dir/mash-wizard" ]; then
   status=0
   "$bin_dir/mash-wizard" || status=$?
   if [ "$status" = 3 ]; then
-    printf '\n  Mash setup is not finished, so Mash did not open.\n'
-    printf '  Open Mash again to start setup from the beginning.\n\n'
-    printf '  Press Enter to close this window. '
+    printf '\n  %s\n' "$(mash_say helper.setup.not_finished 'Mash setup is not finished, so Mash did not open.')"
+    printf '  %s\n\n' "$(mash_say helper.setup.open_again 'Open Mash again to start setup from the beginning.')"
+    printf '  %s ' "$(mash_say helper.setup.press_enter 'Press Enter to close this window.')"
     read -r _ || true
     exit 0
   fi
@@ -32,7 +35,7 @@ mash_isolate "$home"
 case "$HERDR_SOCKET_PATH" in
 "$home/.mash/run/herdr.sock") ;;
 *)
-  echo "Mash refused to start." >&2
+  printf '%s\n' "$(mash_say helper.launch.refused_start 'Mash refused to start.')" >&2
   exit 1
   ;;
 esac
@@ -62,6 +65,35 @@ fi
 # case. Backgrounded: a launch must never wait on it, nor fail with it.
 if [ -x "$bin_dir/mash-tool-refresh" ]; then
   nohup "$bin_dir/mash-tool-refresh" "$home/.mash" </dev/null >/dev/null 2>&1 &
+fi
+
+# Dev tabs share one Fresh daemon per directory, and a daemon draws one grid for
+# every terminal attached to it. This keeps the dev tabs of a workspace at one
+# split ratio so that grid fits them all, and hands the grid to a dev tab when
+# it is shown: showing a tab claims nothing in Fresh, so the tab on screen was
+# otherwise drawn at whichever size some other client claimed last. It acts only
+# on panes tagged mash-fresh-daemon, which is what herdr-fresh-pane --daemon
+# writes, so a session with no dev tab yet costs one idle process. Backgrounded,
+# and it takes a lock so a second window does not start a second copy.
+if [ -x "$bin_dir/mash-fresh-split-sync" ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
+  nohup "$res/python/bin/python3" "$bin_dir/mash-fresh-split-sync" </dev/null >/dev/null 2>&1 &
+fi
+
+# Refresh workspace badges on every window launch, including when Herdr's
+# existing server and hourly poller survived closing the previous window.
+# The bounded startup pass waits for restored panes without blocking the UI.
+if [ -f "$res/plugins/pr-watch-focus/poll.sh" ]; then
+  nohup bash "$res/plugins/pr-watch-focus/poll.sh" --startup </dev/null >/dev/null 2>&1 &
+fi
+
+# A dev tab's agent is the expensive half of the tab -- about 260 MB with its MCP
+# children, against 50 MB for Pi alone -- and a restored workspace holds one per
+# tab. Both panes park after a full hour of tab inactivity and
+# resume the moment the tab is shown again. Agents that are working or
+# waiting on a person are never touched. Backgrounded and locked, like the sync
+# above: a window must never wait on it.
+if [ -x "$bin_dir/mash-dev-tab-park" ] && [ -n "${HERDR_SOCKET_PATH:-}" ]; then
+  nohup "$res/python/bin/python3" "$bin_dir/mash-dev-tab-park" </dev/null >/dev/null 2>&1 &
 fi
 
 # First handoff after setup only: the wizard leaves a one-shot marker, and the

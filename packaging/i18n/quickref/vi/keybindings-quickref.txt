@@ -1,0 +1,41 @@
+── Không gian làm việc ──                                   ── Tác nhân ──
+  ⌘⌃N        Không gian làm việc mới (hồ sơ bố cục)           ⌃⇧↑ / ⌃⇧↓  Tác nhân trước / sau
+  ⌘⌃⇧N       Cây làm việc mới (hồ sơ bố cục)                  ⌃⇧1-9      Tới tác nhân N
+  ⌘⌃R        Đổi tên không gian làm việc                      Esc        Ngắt
+  ⌘⌃W        Đóng không gian làm việc                         ⌃C         Xóa / thoát
+  ⌘⌃⌫        Gỡ cây làm việc                                  ⇧Tab       Đổi mức suy nghĩ
+  ⌘⌃[ / ⌘⌃]  Không gian làm việc trước / sau                  ⌃O         Mở rộng kết quả công cụ
+  ⌘⌃1-9      Chuyển tới không gian làm việc N                 ⌃P         Đổi mô hình
+  ⌘⌃G        Đi tới (duyệt phiên)                             ⌃G         Trình soạn thảo bên ngoài
+  ⌘⌃O        Chọn không gian làm việc (phiên / không gian)    ⌃⇧F        Tìm trong bản ghi
+── Thẻ ──                                                     ⌥↵         Xếp hàng tin tiếp theo
+  ⌘T / ⌘⇧N   tab phát triển mới (trình soạn thảo + tác tử)    ⌃⌥Z        Đọc chính tả (Pi Voice)
+  ⌘⌥T / ⌘⌥N  tab tác tử mới
+  ⌘⇧R        tab đánh giá mới (diff + tác tử)               ── Phần bổ sung ──
+  ⌘⇧T        mở lại tab đã đóng
+  ⌘⇧`        tab shell đơn giản mới                           ⌃⇧G        Quản lý phiên bản
+  ⌘⇧[ / ⌘⇧]  Thẻ trước / sau                                  ⌘⇧O        Trạng thái container
+  ⌘⇧1-9      Chuyển tới thẻ N                                 ⌘⌥P        Đoạn mã (trình thực thi)
+  ⌘⇧M        Đổi tên thẻ                                      ⌘P         Tìm tệp
+  ⌘⇧W        Đóng thẻ                                         ⌘⇧P        Bảng lệnh
+  ⌘⌥⇧[       Di chuyển tab sang trái                          ⌘⌥⇧F       Tìm tệp và thao tác
+  ⌘⌥⇧]       Di chuyển tab sang phải                          ⌘⌥L        Tìm kiếm phiên
+── Ô ──                                                       ⌘K / ⌘L    Chú thích -- lấy / dán
+  ⌘⌥← ↓ ↑ →  Tới ô trái / xuống / lên / phải                  ⌘⇧L        Chú thích -- quản lý
+  ⌘⌥[ / ⌘⌥]  Ô trước / sau                                    ⌥G         Chọn liên kết hoặc ID
+  ⌘⌥\ ⌘⌥-    Chia dọc / ngang                                 ⌘⇧X        Trình quản lý plugin
+  ⌘⌥W        Đóng ô                                           ⌘⌥Y        Tách tác tử từ tin nhắn
+  ⌘⌥Z        Phóng ô                                          ⌘⌥⇧Y       Tạo nhánh Agent bên cạnh khung
+  ⌘⌥R        Đổi kích thước                                   ⌘⌃Y        Tạo nhánh Agent vào không gian làm việc mới
+  ⌘⌥K        Xóa khung
+                                                            ── Toàn cục ──
+── Trình soạn thảo ──                                         ⌘⇧I        Trợ giúp
+  ⌘O         Mở tệp                                           ⌘I         Cài đặt
+  ⌘S         Lưu                                              ⌘U         Tách
+                                                              ⌘⌥Q        Thoát và dừng các phiên
+  ⌘F         Tìm / thay trong bộ đệm                          ⌘R         Tải lại cấu hình
+  ⌘⇧F        Tìm / thay trong tệp                             ⌘Y         Mở đích thông báo
+  ⌘⇧E        Bật tắt trình duyệt tệp                          ⌘B         Bật tắt thanh bên
+  ⌘D         Con trỏ tới khớp tiếp theo                       ⌘⇧U        Kiểm tra bản cập nhật
+  ⌘⌥C        Sao chép đường dẫn tệp
+  ⌥⇧↓        Nhân đôi dòng

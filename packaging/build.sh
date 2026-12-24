@@ -25,17 +25,25 @@ case "$dest" in
 esac
 
 home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | awk '{print $2}')"
-[ "$(uname -m)" = "arm64" ] || {
-  echo "Mash builds for arm64 only." >&2
+case "$(uname -m)" in
+arm64 | x86_64) ;;
+*)
+  echo "Mash builds for arm64 or x86_64 macOS only." >&2
   exit 1
-}
+  ;;
+esac
 # The manifest target this build resolves every pinned artifact for. The Linux
-# adapter derives it the same way; nothing may assume a literal.
+# adapter derives it the same way; nothing may assume a literal. Both macOS
+# architectures have official releases while Intel remains supported, and
+# each resolves the native artifacts the manifest keeps for it.
 target="$(python3 "$root/packaging/assets.py" target)"
-[ "$target" = "macos-arm64" ] || {
-  echo "expected target macos-arm64, resolved $target" >&2
+case "$target" in
+macos-arm64 | macos-amd64) ;;
+*)
+  echo "expected target macos-arm64 or macos-amd64, resolved $target" >&2
   exit 1
-}
+  ;;
+esac
 
 ship_helpers=(
   mash-bin
@@ -44,8 +52,16 @@ ship_helpers=(
   herdr-new-plain-tab
   herdr-new-dev-tab
   herdr-new-pi-tab
+  herdr-fork-pi
   herdr-new-reviewr-tab
   herdr-fresh-pane
+  mash-fresh-split-sync
+  mash-dev-tab-park
+  mash-pane-starting
+  mash-startup-shell
+  mash-startup-role
+  mash-pane-spin
+  pi
   herdr-agent-name
   telescope-files
   telescope-sessions
@@ -54,12 +70,15 @@ ship_helpers=(
   herdr_state.py
   herdr-shell-greeting
   herdr-dev-tab-fill
+  herdr-tabs
+  herdr_tabs.py
   herdr-fresh-shell-pane
   herdr-annotate-paste
   mash-orchestration
   mash-hindsight-install
   mash-tool-install
   mash-tool-refresh
+  mash-chrome-devtools
   hindsight-embed
   mash-voice-model
   mash-pi-models.mjs
@@ -69,8 +88,11 @@ ship_helpers=(
   mash-pi-http.mjs
   mash-notify
   mash-seed-sync
+  mash-t
   mash-update-notice
   mash-pane-resume
+  mash-stop-sessions
+  mash-session-stop
   mash-update-verify
   mash-update-apply
   mash-update-common
@@ -132,10 +154,14 @@ mash_cargo "$root/packaging/wizard/Cargo.toml" wizard
   exit 1
 }
 
-fetch() {
-  local url="$1" out="$2" sha="$3"
-  curl -fL --retry 2 --max-time 300 -o "$out" "$url"
-  echo "$sha  $out" | shasum -a 256 -c -
+# The start-up spinner. A pane shows nothing between the command that opens an
+# editor and its first frame; this runs the program on a pty it owns and
+# animates on the real terminal until the program draws.
+runner_bin="$root/dist/.cargo-target/pane-runner/release/mash-pane-runner"
+mash_cargo "$root/packaging/pane-runner/Cargo.toml" pane-runner
+[ -x "$runner_bin" ] || {
+  echo "pane runner was not produced." >&2
+  exit 1
 }
 
 fetch_bottle() {
@@ -165,33 +191,6 @@ take_bin() {
   chmod 755 "$work/tools/$1"
 }
 
-unpack_bin() {
-  local name="$1" url="$2" sha="$3" member="${4:-}" dir
-  dir="$work/unpack/$name"
-  mkdir -p "$dir"
-  fetch "$url" "$dir/archive" "$sha"
-  case "$url" in
-  *.tar.gz)
-    tar -xzf "$dir/archive" -C "$dir"
-    take_bin "$name" "$dir/$member"
-    ;;
-  *.zip)
-    unzip -q "$dir/archive" -d "$dir"
-    take_bin "$name" "$dir/$member"
-    ;;
-  *.gz)
-    gunzip -c "$dir/archive" >"$dir/$name"
-    chmod 755 "$dir/$name"
-    take_bin "$name" "$dir/$name"
-    ;;
-  *)
-    cp "$dir/archive" "$dir/$name"
-    chmod 755 "$dir/$name"
-    take_bin "$name" "$dir/$name"
-    ;;
-  esac
-}
-
 # Herdr is the one component still fetched here: macOS takes it from a Homebrew
 # bottle whose dylibs are rewritten into the bundle below, which the shared
 # stager (a single pinned binary) does not model. Everything else now comes
@@ -202,8 +201,20 @@ mash_resolve herdr "$target" || {
   echo "could not resolve the pinned herdr bottle" >&2
   exit 1
 }
-fetch_bottle herdr "$URL" "$SHA256"
-take_bin herdr "$(bottle_bin herdr herdr)"
+case "$URL" in
+https://ghcr.io/*)
+  fetch_bottle herdr "$URL" "$SHA256"
+  take_bin herdr "$(bottle_bin herdr herdr)"
+  ;;
+*)
+  # A plain release binary (macos-amd64). It links only system libraries, so
+  # there is no bottle and nothing to embed.
+  mash_fetch_pinned herdr "$target" "$work/tools" || {
+    echo "could not stage the pinned herdr binary" >&2
+    exit 1
+  }
+  ;;
+esac
 
 # Host utilities (git, gh, fzf, fd, bat, rg, jq, delta, eza, zoxide) and
 # Fresh's formatters and language servers are installed on the user's machine
@@ -221,8 +232,13 @@ take_bin herdr "$(bottle_bin herdr herdr)"
 ghostty_fork="${MASH_GHOSTTY_SRC:-$home/Development/ghostty}"
 [ -d "$ghostty_fork/.git" ] || ghostty_fork="/Volumes/Documents/Software/ghostty"
 ghostty_zig_version="0.16.0"
-ghostty_zig_url="https://ziglang.org/download/0.16.0/zig-aarch64-macos-0.16.0.tar.xz"
+case "$(uname -m)" in
+arm64) zig_arch=aarch64 ;;
+*) zig_arch=x86_64 ;;
+esac
+ghostty_zig_url="https://ziglang.org/download/$ghostty_zig_version/zig-$zig_arch-macos-$ghostty_zig_version.tar.xz"
 zig_bin="/Volumes/Documents/Software/tools/zig-$ghostty_zig_version/zig"
+[ -x "$zig_bin" ] || zig_bin="$home/Development/tools/zig-$ghostty_zig_version/zig"
 # The identifier is Xcode-version-specific, so it is read back from the Xcode
 # in use rather than hardcoded: an Xcode update changes it, and `xcrun metal`
 # fails for a known-but-uninstalled toolchain while silently ignoring an
@@ -351,21 +367,35 @@ xcrun --sdk macosx clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=14.0 \
 xcrun --sdk macosx clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=14.0 \
   -o "$app/Contents/Resources/bin/mash-update-processes" \
   "$root/packaging/helpers/mash-update-processes.c"
+# Executed only from a copy outside the bundle. An image under Mash.app is
+# counted as a running Mash and blocks the swap.
+xcrun --sdk macosx clang -Wall -Wextra -Werror -O2 -mmacosx-version-min=14.0 \
+  -fobjc-arc -framework AppKit \
+  -o "$app/Contents/Resources/bin/mash-update-progress" \
+  "$root/packaging/helpers/mash-update-progress.m"
 cp "$root/packaging/lib.sh" "$app/Contents/Resources/bin/lib.sh"
 cp "$root/packaging/launch-common.sh" "$app/Contents/Resources/bin/launch-common.sh"
 cp "$root/packaging/herdr-pane" "$app/Contents/Resources/bin/herdr-pane"
 cp "$root/packaging/mash-shell" "$app/Contents/Resources/bin/mash-shell"
 cp "$wizard_bin" "$app/Contents/Resources/bin/mash-wizard"
+cp "$runner_bin" "$app/Contents/Resources/bin/mash-pane-runner"
 # The terminal execs this before it initializes; see packaging/mash.
 cp "$root/packaging/mash" "$app/Contents/Resources/bin/mash-launch"
 chmod 755 "$app/Contents/Resources/bin/mash-launch" \
   "$app/Contents/Resources/bin/launch-common.sh" \
   "$app/Contents/Resources/bin/herdr-pane" \
   "$app/Contents/Resources/bin/mash-shell" \
-  "$app/Contents/Resources/bin/mash-wizard"
+  "$app/Contents/Resources/bin/mash-wizard" \
+  "$app/Contents/Resources/bin/mash-pane-runner"
 cp "$root/packaging/Mash.icns" "$app/Contents/Resources/Mash.icns"
 # Shared runtime staging already created defaults/pi; merge without nesting.
 cp -R "$root/packaging/defaults/." "$app/Contents/Resources/defaults/"
+# The language table and the message catalogs. Every Mash component reads them
+# from the staged tree: mash-t and the helpers through MASH_I18N_DIR, the Pi
+# extensions and the Fresh plugin through the same variable. The Linux build
+# gets them from mash_stage_portable_payload; this build stages file by file.
+mkdir -p "$app/Contents/Resources/i18n"
+cp -R "$root/packaging/i18n/." "$app/Contents/Resources/i18n/"
 # The wizard's Mash-owned npm installer and host pip installer resolve pinned
 # versions from this manifest. Both refuse an unpinned network install.
 mkdir -p "$app/Contents/Resources/assets"
@@ -373,8 +403,8 @@ cp "$root/packaging/assets.json" "$root/packaging/assets.py" \
   "$app/Contents/Resources/assets/"
 chmod 644 "$app/Contents/Resources/assets/assets.json"
 chmod 755 "$app/Contents/Resources/assets/assets.py"
-# The zsh plugin, the Pi Voice catalog and the agent directory's typebox all
-# come from mash_stage_runtimes above, which both adapters call.
+# The zsh plugin and the Pi Voice catalog come from mash_stage_runtimes above,
+# which both adapters call.
 cp "$root/packaging/uninstall" "$app/Contents/Resources/uninstall"
 chmod 755 "$app/Contents/Resources/uninstall"
 mash_install_skills
@@ -430,6 +460,17 @@ data_compat="v1:$(shasum -a 256 "$root/packaging/pins.txt" | awk '{print $1}')"
 # The shared seed ownership helper needs the same release id on macOS as on
 # Linux, where build-common.sh already stages Resources/VERSION.
 printf '%s\n' "$version" >"$app/Contents/Resources/VERSION"
+# A release publishes a DMG for each macOS target listed here, so those builds
+# update themselves like any other. A target outside this set has no release
+# channel of its own, and this marker keeps mash-update-notice from asking
+# GitHub or offering it a download built for a different CPU.
+case "$target" in
+macos-arm64 | macos-amd64) ;;
+*)
+  printf 'No release channel for %s; updates are disabled in this build.\n' "$target" \
+    >"$app/Contents/Resources/updates-disabled"
+  ;;
+esac
 
 # The fork's MainMenu.xib carries the Mash names, so nothing is rewritten here.
 # This only asserts the result: no compiled nib may still show Ghostty to a user.
@@ -443,32 +484,17 @@ mash_verify_portable_payload "$app/Contents/Resources" || {
   exit 1
 }
 
-# Nothing anywhere in the bundle may still reference Homebrew. Scan every
-# Mach-O we ship — tools, dylibs, nested bundles — not just the named few.
-# Deliberately the last thing before signing, and after Fresh and the plugins
-# are built: run any earlier and a dependency introduced by either of them
-# escapes both this check and embed_deps above. That is how libexec/fresh
-# The one agent-directory dependency has to be there, and resolvable from the
-# extension directory rather than from pi's nested copy.
-typebox_js="$app/Contents/Resources/defaults/pi/node_modules/typebox/build/index.mjs"
-[ -f "$typebox_js" ] || {
-  echo "typebox is missing from the agent directory; mash-orchestration cannot load" >&2
-  exit 1
-}
-if ! env PATH="$app/Contents/Resources/node/bin:/usr/bin:/bin" \
-  "$app/Contents/Resources/node/bin/node" -e \
-  "require.resolve('typebox',{paths:['$app/Contents/Resources/defaults/pi/extensions']})" \
-  >/dev/null 2>&1; then
-  echo "the agent directory cannot resolve typebox from extensions/" >&2
-  exit 1
-fi
-
 # Python writes __pycache__ into every installed package as it imports one.
 # A shipped bundle never needs it: the interpreter regenerates the bytecode on
 # the first import into the data folder's copy. Measured at 157 directories and
 # 26 MB, all of it text that compresses badly in the disk image.
 find "$app/Contents" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 
+# Nothing anywhere in the bundle may still reference Homebrew. Scan every
+# Mach-O we ship — tools, dylibs, nested bundles — not just the named few.
+# Deliberately the last thing before signing, and after Fresh and the plugins
+# are built: run any earlier and a dependency introduced by either of them
+# escapes both this check and embed_deps above. That is how libexec/fresh
 # shipped depending on /opt/homebrew/opt/xz/lib/liblzma.5.dylib.
 while IFS= read -r -d '' macho; do
   if otool -L "$macho" 2>/dev/null | awk 'NR>1 {print $1}' | grep -q -E '^/opt/homebrew/|^@@HOMEBREW_'; then

@@ -1,0 +1,36 @@
+--- a/crates/fresh-editor/src/server/editor_server.rs
++++ b/crates/fresh-editor/src/server/editor_server.rs
+@@ -910,7 +910,15 @@
+ 
+         // Restore workspace and recovery data (mirrors the standalone startup
+         // path in handle_first_run_setup in main.rs).
+-        let restored = editor.try_restore_workspace();
++        // Modified by Mash on 2026-11-12: only a Mash dev-tab launch requests
++        // directory-entry semantics. Other daemons retain upstream behaviour.
++        // Mash source: packaging/patches/fresh-daemon-explorer.patch
++        let restored = if std::env::var("MASH_FRESH_DIRECTORY_ENTRY").as_deref() == Ok("1") {
++            editor
++                .restore_active_window_on_launch(crate::app::workspace::ExplorerOnEntry::Directory)
++        } else {
++            editor.try_restore_workspace()
++        };
+         editor.mark_active_window_focused();
+         match restored {
+             Ok(true) => {
+--- a/crates/fresh-editor/src/main.rs
++++ b/crates/fresh-editor/src/main.rs
+@@ -5609,7 +5609,13 @@
+             }
+         }
+     }
+-    if args.session_name.is_none() && !attaches_elsewhere(&args.files) {
++    // Modified by Mash on 2026-11-12: a Mash dev-tab launch always reaches the
++    // daemon for its own directory. Auto Attach would otherwise send it to the
++    // one shared orchestrator editor, so dev tabs in different projects would
++    // mirror a single screen. A user's own bare `fresh` keeps their choice.
++    // Mash source: packaging/patches/fresh-daemon-explorer.patch
++    let mash_dev_tab = std::env::var("MASH_FRESH_DIRECTORY_ENTRY").as_deref() == Ok("1");
++    if args.session_name.is_none() && !mash_dev_tab && !attaches_elsewhere(&args.files) {
+         if let Some(config) = auto_attach_config() {
+             return run_orchestrator_launch(
+                 &config,

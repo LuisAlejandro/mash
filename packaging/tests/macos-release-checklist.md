@@ -33,6 +33,7 @@ reinstall, not an upgrade; note which one was tested.
 | Signature and notarization | `release.sh` verifies every Mach-O and nested bundle is Developer ID signed, hardened, and timestamped, then staples the ticket |
 | Installed bundle matches source | `packaging/tests/verify-installed.sh` after installing: shipped helpers, defaults, code signature, microphone entitlement and purpose string, and the Pi project directory |
 | Gatekeeper | `spctl --assess --type open --context context:primary-signature -v dist/Mash.dmg` |
+| Both architectures | Each release before 1 September 2027 carries `Mash-<version>-mac-arm64.dmg` and `Mash-<version>-mac-amd64.dmg`, each notarized and stapled; the Intel one is checked on Intel hardware |
 
 ## Upgrade over an existing install
 
@@ -80,6 +81,7 @@ launch. Delete the account afterwards.
 | Shell | a new pane shows the Starship prompt, completion works in zsh, bash and fish, and `viu` and `latexindent` run |
 | Editor | Fresh opens files from the file finder and right-click reaches Fresh, not Herdr |
 | Clipboard and mouse | copy, paste, selection and scrolling work in a shell pane and in Fresh |
+| Fonts | with no extra fonts installed, set `~/.mash/setup/language` to each of ja, ko, zh-CN and th in turn and relaunch: the wizard, a Herdr pane, Fresh and Pi's replies show that language's glyphs, never boxes. macOS supplies the fallbacks, so nothing is packaged for it; this row is the only proof that they are reached |
 | Self-update journey | covered by the blocking sign-off in `linux-release-checklist.md`: a disposable account, a notarized pair, mid-install relaunches, About Mash on the new version, no surviving old-bundle process, refusal and post-exchange recovery paths, and the 0.2.1/0.2.2 legacy transition |
 
 **Blocking:** do not tag the release until every row passes. Record anything

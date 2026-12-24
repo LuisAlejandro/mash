@@ -31,7 +31,7 @@
 # the macOS adapter and the Linux adapter ship the same list.
 mash_pi_packages() {
   local component spec
-  for component in pi pi-codemode pi-voice pi-subagents pi-ask-user pi-monokai-pro pi-web-search; do
+  for component in pi pi-codemode pi-ai pi-voice pi-subagents pi-ask-user pi-monokai-pro pi-web-search; do
     spec="$(mash_package_spec "$component")" || return 1
     printf '%s\n' "$spec"
   done
@@ -113,43 +113,64 @@ mash_stage_runtimes() {
   }
   rm -rf "$npm_env_home"
 
-  # The agent directory needs its own node_modules for exactly one thing: the
-  # mash-orchestration extension imports `typebox` at runtime, and Node
-  # resolves that from the extension's directory upward. It cannot reach pi's
-  # own nested copy under node/lib/node_modules/@earendil-works/pi-coding-agent.
+  # Pi's own manifest asks for "@earendil-works/pi-ai" as an open range, so the
+  # install above resolves it to whatever is newest and nests that copy under
+  # the Pi package, which is the copy the catalog loads (packaging/helpers/
+  # mash-pi-runtime.mjs). Provider metadata travels with pi-ai, so an unpinned
+  # copy makes the payload unreproducible: pi-ai 1.5.1 renamed a provider and
+  # every artifact job of the 0.4.1 release failed on the wizard snapshot. Put
+  # the pinned pi-ai in that slot and fail rather than ship a version the pin
+  # does not name.
+  local pi_ai_spec pi_ai_version pi_ai_root pi_ai_nested pi_ai_shipped pi_ai_link
+  pi_ai_spec="$(mash_package_spec pi-ai)" || {
+    echo "could not resolve the pinned pi-ai for $target" >&2
+    return 1
+  }
+  pi_ai_version="${pi_ai_spec##*@}"
+  pi_ai_root="$res/node/lib/node_modules/@earendil-works/pi-ai"
+  pi_ai_nested="$res/node/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai"
+  grep -q '"@earendil-works/pi-ai"' \
+    "$res/node/lib/node_modules/@earendil-works/pi-coding-agent/package.json" || {
+    echo "the Pi package no longer declares pi-ai; revisit the nested pin" >&2
+    return 1
+  }
+  [ -d "$pi_ai_root" ] || {
+    echo "the pinned pi-ai is missing from the runtime" >&2
+    return 1
+  }
+  pi_ai_shipped="$("$res/node/bin/node" -p "require('$pi_ai_root/package.json').version")" || return 1
+  [ "$pi_ai_shipped" = "$pi_ai_version" ] || {
+    echo "pi-ai is $pi_ai_shipped, not the pinned $pi_ai_version" >&2
+    return 1
+  }
+  rm -rf "$pi_ai_nested"
+  # A symlink, not a copy: the hoisted package is the pinned one, and copying
+  # it shipped a second 96 MB copy of the same runtime inside the bundle.
+  # The link has to stay inside the bundle. An absolute one still points at
+  # dist/Mash.app after ditto stages dist/download/Mash.app, and codesign then
+  # seals a bundle that points outside itself. Verification of that bundle
+  # failed with "mash-terminal: No such file or directory".
+  pi_ai_link="$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$pi_ai_root" "$pi_ai_nested")" || return 1
+  case "$pi_ai_link" in
+  /*)
+    echo "the pinned pi-ai link escaped the bundle: $pi_ai_link" >&2
+    return 1
+    ;;
+  esac
+  ln -s "$pi_ai_link" "$pi_ai_nested" || {
+    echo "could not place the pinned pi-ai under the Pi package" >&2
+    return 1
+  }
+
+  # The agent directory carries no node_modules of its own. Extensions that
+  # import `typebox` (mash-orchestration, show-file) get pi's bundled copy
+  # through pi's extension loader aliases, so a second pinned copy here was
+  # never loaded.
   #
-  # The pi packages themselves do NOT belong here. `pi list` resolves every
+  # The pi packages do NOT belong there either. `pi list` resolves every
   # `npm:` specifier in settings.json to node/lib/node_modules, the global
   # prefix, and nothing in pi joins the agent directory with node_modules.
-  # Installing them here as well cost 449 MB of duplicated provider SDKs
-  # (@mariozechner, koffi, openai, @mistralai) to deliver a 5.9 MB module.
-  local typebox_spec typebox_home
-  typebox_spec="$(mash_package_spec typebox)" || {
-    echo "could not resolve the pinned typebox" >&2
-    return 1
-  }
-  typebox_home="$(mktemp -d)"
-  env HOME="$typebox_home" \
-    PATH="$res/node/bin:$PATH" \
-    npm_config_cache="${MASH_CACHE:-$typebox_home}/npm" \
-    npm_config_update_notifier=false \
-    "$res/node/bin/npm" install --prefix "$res/defaults/pi" \
-    "$typebox_spec" >/dev/null 2>&1 || {
-    echo "could not install $typebox_spec into the agent directory" >&2
-    rm -rf "$typebox_home"
-    return 1
-  }
-  rm -rf "$typebox_home"
-  # mash-orchestration loads only if Node resolves typebox from extensions/.
-  [ -f "$res/defaults/pi/node_modules/typebox/build/index.mjs" ] || {
-    echo "typebox is missing from the agent directory" >&2
-    return 1
-  }
-  env PATH="$res/node/bin:/usr/bin:/bin" "$res/node/bin/node" -e \
-    "require.resolve('typebox',{paths:['$res/defaults/pi/extensions']})" >/dev/null 2>&1 || {
-    echo "the agent directory cannot resolve typebox from extensions/" >&2
-    return 1
-  }
+  # Installing them there as well cost 449 MB of duplicated provider SDKs.
 
   mash_set_pi_project_dir "$res" || return 1
 
@@ -435,6 +456,29 @@ EOF
 
 # The first-run wizard, built from this repository. Shared so both adapters
 # ship the same binary rather than each compiling its own copy.
+mash_stage_pane_runner() {
+  local res="$1" cargo_home="${2:-}" target_dir
+  target_dir="$(mktemp -d)"
+  if ! env CARGO_HOME="$cargo_home" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$target_dir}" \
+    "${MASH_CARGO:-cargo}" build --release --locked \
+    --manifest-path "$root/packaging/pane-runner/Cargo.toml" >/dev/null 2>&1; then
+    echo "the pane runner failed to build" >&2
+    rm -rf "$target_dir"
+    return 1
+  fi
+  local built="${CARGO_TARGET_DIR:-$target_dir}/release/mash-pane-runner"
+  [ -x "$built" ] || {
+    echo "the pane runner binary was not produced" >&2
+    rm -rf "$target_dir"
+    return 1
+  }
+  mkdir -p "$res/bin"
+  cp "$built" "$res/bin/mash-pane-runner"
+  chmod 755 "$res/bin/mash-pane-runner"
+  rm -rf "$target_dir"
+  echo "staged mash-pane-runner"
+}
+
 mash_stage_wizard() {
   local res="$1" cargo_home="${2:-}" target_dir
   target_dir="$(mktemp -d)"
@@ -542,7 +586,7 @@ mash_stage_portable_payload() {
     # macOS-only: these use the native desktop update path or notifier app.
     # Linux keeps APT and the read-only notice; no swap or download helper.
     case "$(basename "$helper")" in
-      mash-notify|mash-update-verify|mash-update-apply|mash-update-common|mash-update-gate|mash-update-processes.c|mash-update-swap.c) continue ;;
+      mash-notify|mash-update-verify|mash-update-apply|mash-update-common|mash-update-gate|mash-update-processes.c|mash-update-swap.c|mash-update-progress.m) continue ;;
     esac
     [ -f "$helper" ] || continue
     case "$helper" in
@@ -558,6 +602,13 @@ mash_stage_portable_payload() {
   if [ -d "$root/packaging/defaults" ]; then
     cp -R "$root/packaging/defaults/." "$res/defaults/"
   fi
+
+  [ -f "$root/packaging/i18n/languages.json" ] || {
+    echo "missing language table packaging/i18n/languages.json" >&2
+    return 1
+  }
+  mkdir -p "$res/i18n"
+  cp -R "$root/packaging/i18n/." "$res/i18n/"
 
   tr -d '[:space:]' <"$root/VERSION" >"$res/VERSION"
 

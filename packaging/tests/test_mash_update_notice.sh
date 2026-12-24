@@ -11,20 +11,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-pass=0 fail=0
-ok() {
-  printf 'ok   - %s\n' "$1"
-  pass=$((pass + 1))
-}
-nok() {
-  printf 'FAIL - %s\n' "$1"
-  fail=$((fail + 1))
-}
-check() { # check MSG CMD... -- record a pass when CMD succeeds
-  local msg="$1"
-  shift
-  if "$@"; then ok "$msg"; else nok "$msg"; fi
-}
+. "$root/packaging/tests/lib.sh"
 
 helper="$root/packaging/helpers/mash-update-notice"
 res="$tmp/res"
@@ -33,7 +20,7 @@ mkdir -p "$res/bin"
 # Only the basics the helper needs, linked from the host.
 tools="$tmp/tools"
 mkdir -p "$tools"
-for t in bash cat mkdir rm mv sed head grep seq sort tail date dirname chmod; do
+for t in bash cat mkdir rm mv sed head grep seq sort tail date dirname chmod awk; do
   ln -s "$(command -v "$t")" "$tools/$t"
 done
 # The system interpreter by absolute path: a `command -v python3` inside Mash
@@ -48,8 +35,12 @@ stub() { # stub NAME BODY -- a fake tool on the isolated PATH
   printf '#!/bin/bash\n%s\n' "$2" >"$fake/$1"
   chmod +x "$fake/$1"
 }
-stub uname '[ "${1:-}" = -m ] && { echo "${FAKE_MACHINE:-x86_64}"; exit 0; }
-echo "${FAKE_UNAME:-Linux}"'
+# `uname -m` answers the CPU the updater must match; an OS-only stub would let a
+# helper pick the DMG for the wrong architecture and still look green.
+stub uname 'case "${1:-}" in
+-m) echo "${FAKE_MACHINE:-${FAKE_ARCH:-$(/usr/bin/uname -m)}}" ;;
+*) echo "${FAKE_UNAME:-Linux}" ;;
+esac'
 # Fedora and Arch: a package database that owns letsmash only when asked to.
 stub rpm '[ -n "${FAKE_RPM:-}" ] || { echo "package letsmash is not installed"; exit 1; }; printf %s "$FAKE_RPM"'
 stub pacman '[ -n "${FAKE_PACMAN:-}" ] || { echo "error: package not found" >&2; exit 1; }; printf "letsmash-bin %s\n" "$FAKE_PACMAN"'
@@ -60,17 +51,35 @@ stub apt-cache 'printf "letsmash:\n  Installed: %s\n  Candidate: %s\n" "${FAKE_I
 stub dpkg '[ "$1" = --compare-versions ] && [ "$3" = gt ] || exit 2
 [ "$2" != "$4" ] && [ "$(printf "%s\n%s\n" "$2" "$4" | sort -V | tail -1)" = "$2" ]'
 # One release payload, shaped like the GitHub API's.
+# The payload names the DMG for this machine's CPU, because a release that
+# carries no asset for an architecture offers nothing to install there.
 stub curl 'echo "curl $*" >>"$CALLS"
 [ -n "${FAKE_CURL_RC:-}" ] && exit "$FAKE_CURL_RC" 2>/dev/null
+if [ -n "${FAKE_RPM:-}${FAKE_PACMAN:-}" ]; then
 case "$*" in
 *aur.archlinux.org*) printf "{\"results\":[{\"Name\":\"letsmash-bin\",\"Version\":\"%s\"}]}" "$FAKE_AUR" ;;
 *) printf "{\"tag_name\":\"%s\",\"assets\":[{\"name\":\"letsmash-%s-linux-%s.rpm\"}]}" "${FAKE_RELEASE-0.2.0}" "${FAKE_RELEASE-0.2.0}" "${FAKE_ARCH-amd64}" ;;
-esac'
+esac
+exit 0
+fi
+if [ -n "${FAKE_BODY:-}" ]; then printf "%s" "$FAKE_BODY"; exit 0; fi
+case "$(uname -m)" in
+arm64) arch=arm64 ;;
+*) arch=amd64 ;;
+esac
+[ -n "${FAKE_NO_ASSET:-}" ] && arch=other
+release="${FAKE_RELEASE-0.2.0}"
+printf "{\"tag_name\": \"%s\", \"name\": \"Release\", \"assets\": [{\"name\": \"Mash-%s-mac-%s.dmg\"}]}\n" "$release" "$release" "$arch"'
 stub vercmp 'echo "vercmp $*" >>"$CALLS"; if [ "$1" = "$2" ]; then echo 0; else echo 1; fi'
 stub notify-send 'echo "notify $*" >>"$CALLS"'
 stub clear ':'
 stub gdbus 'echo "gdbus $*" >>"$CALLS"; exit "${FAKE_GDBUS_RC:-0}"'
 stub codesign 'echo "TeamIdentifier=${FAKE_TEAM:-4SCJW6LZ6T}" >&2'
+# A dialog exists only when a case asks for one. Everything else keeps the pane
+# fallback that a host without a usable GUI session gets.
+stub osascript '[ -n "${FAKE_DIALOG:-}" ] || exit 1
+echo "dialog $*" >>"$CALLS"
+printf "%s\n" "$FAKE_DIALOG"'
 stub herdr 'case "$1 $2" in
 "status server") echo "status: running" ;;
 "plugin pane") echo "popup $*" >>"$CALLS" ;;
@@ -78,18 +87,23 @@ esac'
 cp "$fake/herdr" "$res/bin/herdr"
 
 run() { # run [VAR=value...] -- one launch's worth of the helper
-  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" "$@" \
+  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+    "$@" \
     bash "$helper" "$res" "$data" 2>"$tmp/stderr"
 }
 run_manual() { # run_manual [VAR=value...] -- one user-requested check
   mkdir -p "$data/local/state"
-  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" "$@" \
+  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+    "$@" \
     bash "$helper" --manual "$res" "$data" 2>"$tmp/stderr"
 }
 count() { grep -c "^$1 " "$calls" 2>/dev/null || true; }
-show_status() { # show_status STATUS SYSTEM -- render the manual result pane
+show_status() { # show_status STATUS SYSTEM [VAR=value...] -- render the manual result pane
+  local status="$1" system="$2"
+  shift 2
   env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
-    MASH_UPDATE_STATUS="$1" MASH_UPDATE_SYSTEM="$2" \
+    "$@" \
+    MASH_UPDATE_STATUS="$status" MASH_UPDATE_SYSTEM="$system" \
     MASH_UPDATE_INSTALLED=0.2.0 HERDR_PANE_ID=manual \
     bash "$root/packaging/plugins/mash-update-notice/notice.sh" \
     >"$tmp/status-out" 2>"$tmp/status-stderr" || true
@@ -110,8 +124,12 @@ check "one desktop notification" test "$(count notify)" = 1
 check "the notification names both versions and the command" \
   grep -q 'notify .*0\.2\.0.*0\.1\.1.*sudo apt install --only-upgrade letsmash' "$calls"
 check "one popup" test "$(count popup)" = 1
-check "the popup opens the notice pane, centered, at 56x9" \
-  grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint notice --placement popup --width 56 --height 9' "$calls"
+check "the popup opens the notice pane, centered, at 56x11" \
+  grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint notice --placement popup --width 56 --height 11' "$calls"
+check "the popup is given the catalog directory" \
+  grep -q "MASH_I18N_DIR=$root/packaging/i18n" "$calls"
+check "the popup language is passed explicitly" \
+  grep -q -- '--env MASH_LANGUAGE=' "$calls"
 check "the popup receives both versions" \
   grep -q 'MASH_UPDATE_INSTALLED=0.1.1 .*MASH_UPDATE_CANDIDATE=0.2.0' "$calls"
 check "no notification daemon fallback when notify-send works" test "$(count gdbus)" = 0
@@ -242,18 +260,27 @@ mkdir -p "$appdir/Mash.app/Contents/Resources/bin"
 app="$appdir/Mash.app"
 cp "$helper" "$app/Contents/Resources/bin/mash-update-notice"
 cp "$fake/herdr" "$app/Contents/Resources/bin/herdr"
+appres="$app/Contents/Resources"
+# The copied helper has to find mash-t and the catalogs beside itself, the way
+# a bundle does. Putting them on PATH would hide a pane that cannot.
+mkdir -p "$appres/bin" "$appres/i18n/messages"
+cp "$root/packaging/helpers/mash-t" "$appres/bin/mash-t"
+cp "$root/packaging/lib.sh" "$appres/bin/lib.sh"
+chmod +x "$appres/bin/mash-t"
+cp -R "$root/packaging/i18n/messages/helpers" "$appres/i18n/messages/"
 # macOS delivers notifications through the bundle's own wrapper, not notify-send.
 printf '#!/bin/bash\necho "notify $*" >>"$CALLS"\n' \
   >"$app/Contents/Resources/bin/mash-notify"
 chmod +x "$app/Contents/Resources/bin/mash-notify"
-appres="$app/Contents/Resources"
 mac() { # mac [VAR=value...] -- one macOS launch, run from inside the bundle
-  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" FAKE_UNAME=Darwin "$@" \
+  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+    FAKE_UNAME=Darwin "$@" \
     bash "$appres/bin/mash-update-notice" "$appres" "$data" 2>"$tmp/stderr"
 }
 mac_manual() { # mac_manual [VAR=value...] -- one user-requested macOS check
   mkdir -p "$data/local/state"
-  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" FAKE_UNAME=Darwin "$@" \
+  env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+    FAKE_UNAME=Darwin "$@" \
     bash "$appres/bin/mash-update-notice" --manual "$appres" "$data" 2>"$tmp/stderr"
 }
 setversion() { printf '%s\n' "$1" >"$appres/VERSION"; }
@@ -274,6 +301,35 @@ check "the interactive popup has room for download and confirmation" \
   grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint update --placement popup --width 64 --height 16' "$calls"
 check "the pane receives both versions" \
   grep -q 'MASH_UPDATE_INSTALLED=0.1.1 .*MASH_UPDATE_CANDIDATE=0.2.0' "$calls"
+check "macOS popup is given the bundle catalogs" \
+  grep -q "MASH_I18N_DIR=$appres/i18n" "$calls"
+check "a host without a dialog leaves the answer to the pane" \
+  grep -q 'MASH_UPDATE_CONFIRMED=0' "$calls"
+
+# --- the offer is a system dialog when macOS can show one ----------------------
+fresh mac-dialog-accept
+setversion 0.1.1
+mac FAKE_RELEASE=0.2.0 FAKE_DIALOG='Update now'
+check "an accepted offer is the dialog's own answer" test "$(count dialog)" = 1
+check "the dialog names both versions" \
+  grep -q 'dialog .*0\.2\.0.*0\.1\.1' "$calls"
+check "the dialog offers a real cancel beside the update" \
+  grep -q 'buttons {"Later", "Update now"}' "$calls"
+check "an accepted offer never asks a second time" \
+  grep -q 'MASH_UPDATE_CONFIRMED=1' "$calls"
+
+fresh mac-dialog-later
+setversion 0.1.1
+mac FAKE_RELEASE=0.2.0 FAKE_DIALOG=Later
+check "declining the dialog opens no pane" test "$(count popup)" = 0
+check "a declined offer is logged" \
+  grep -q 'macos: 0\.2\.0 declined in the update dialog' "$data/local/state/update-notice.log"
+check "a declined release is not offered again" grep -qx 0.2.0 "$data/local/state/update-notice"
+
+# A timeout must land on the safe button: AppleScript still reports the default
+# button when the dialog gives up, so the helper has to say so explicitly.
+check "a dialog that times out declines instead of accepting" \
+  grep -q 'if gave up of answer then return "Later"' "$helper"
 
 # --- the rate limit ------------------------------------------------------------
 : >"$calls"
@@ -323,6 +379,29 @@ mac_manual FAKE_RELEASE=not-a-version
 check "manual check rejects an unparseable release tag" \
   grep -q 'MASH_UPDATE_STATUS=check-unavailable' "$calls"
 
+# --- an architecture the release does not cover ---------------------------------
+# macos-amd64 has a DMG only while Intel is a released target. When a release
+# carries none, this Mac is told it is up to date instead of being handed a
+# download built for a different CPU.
+fresh mac-manual-no-asset
+setversion 0.1.1
+mac_manual FAKE_RELEASE=0.3.0 FAKE_NO_ASSET=1
+check "a release without this CPU's DMG reports up to date" \
+  grep -q 'MASH_UPDATE_STATUS=up-to-date' "$calls"
+check "a release without this CPU's DMG reports up to date" \
+  grep -q 'MASH_UPDATE_STATUS=up-to-date' "$calls"
+check "the missing architecture is logged" \
+  grep -q 'has no amd64 DMG for this Mac\|has no arm64 DMG for this Mac' \
+  "$data/local/state/update-notice.log"
+
+fresh mac-auto-no-asset
+setversion 0.1.1
+mac FAKE_RELEASE=0.3.0 FAKE_NO_ASSET=1
+check "an automatic check announces nothing without this CPU's DMG" \
+  bash -c '! grep -qE "notify|popup" "$1"' _ "$calls"
+check "no release is recorded without this CPU's DMG" \
+  test ! -e "$data/local/state/update-notice"
+
 fresh linux-manual-current
 run_manual FAKE_INSTALLED=0.2.0 FAKE_CANDIDATE=0.2.0
 check "manual Linux check reports that Mash is up to date" \
@@ -339,6 +418,20 @@ check "macOS manual status says everything is up to date" \
 show_status up-to-date Linux
 check "Linux manual status qualifies its cached APT result" \
   grep -q 'No newer Mash version found in the current APT metadata' "$tmp/status-out"
+show_status up-to-date Linux MASH_LANGUAGE=es
+check "Spanish manual status is translated from the catalog" \
+  grep -q 'No se encontró una versión más reciente de Mash' "$tmp/status-out"
+
+fresh ptbr
+mkdir -p "$data/setup"
+printf 'language=pt-BR\n' >"$data/setup/language"
+run FAKE_INSTALLED=0.1.1 FAKE_CANDIDATE=0.2.0
+check "pt-BR notification is translated from the catalog" \
+  grep -q 'Mash 0\.2\.0 está disponível.*Você tem 0\.1\.1' "$calls"
+check "localized notice keeps canonical state value" \
+  grep -qx 0.2.0 "$data/local/state/update-notice"
+check "the popup is opened in the recorded language" \
+  grep -q 'MASH_LANGUAGE=pt-BR' "$calls"
 
 # --- an announced version is not re-announced ----------------------------------
 fresh mac-already-announced
@@ -379,6 +472,22 @@ check "an offline check exits 0" test "$status" = 0
 check "an offline check shows nothing" test "$(count popup)" = 0
 check "an offline check prints nothing" test ! -s "$tmp/stderr"
 check "an offline check records no version" test ! -e "$data/local/state/update-notice"
+check "an offline check does not consume the cooldown" test ! -e "$data/local/state/update-checked"
+: >"$calls"
+mac FAKE_RELEASE=0.2.0
+check "the next launch retries after network failure" test "$(count curl)" = 1
+check "the retry announces the newer release" test "$(count popup)" = 1
+
+body_case=0
+for body in 'not json' '[]' '{"tag_name":"0.2.0","assets":null}' '{"tag_name":"0.2.0","assets":[null]}'; do
+  body_case=$((body_case + 1))
+  fresh "mac-bad-body-$body_case"
+  mac FAKE_BODY="$body"
+  check "invalid metadata does not consume cooldown: $body" test ! -e "$data/local/state/update-checked"
+  : >"$calls"
+  mac FAKE_RELEASE=0.2.0
+  check "the next launch retries after invalid metadata" test "$(count curl)" = 1
+done
 
 # --- no VERSION to compare against ----------------------------------------------
 fresh mac-noversion
@@ -403,7 +512,7 @@ mkdir -p "$data/local/state"
 echo 0.2.0 >"$data/local/state/update-success"
 mac FAKE_RELEASE=0.3.0
 check "success opens a confirmation pane" \
-  grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint updated' "$calls"
+  grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint updated --placement popup --width 56 --height 9' "$calls"
 check "success notification names the new version" grep -q 'notify .*Mash updated to 0.2.0' "$calls"
 check "success marker is consumed once" test ! -f "$data/local/state/update-success"
 check "success makes no GitHub request" test "$(count curl)" = 0
@@ -470,14 +579,82 @@ check "a read-only parent offers no update" grep -q 'MASH_UPDATE_CAN_APPLY=0' "$
 # A dist tree or any other non-.app location cannot be swapped.
 fresh mac-notapp
 plain="$tmp/plain/Resources"
-mkdir -p "$plain/bin"
+mkdir -p "$plain/bin" "$plain/i18n/messages"
 cp "$helper" "$plain/bin/mash-update-notice"
 cp "$fake/herdr" "$plain/bin/herdr"
+cp "$root/packaging/helpers/mash-t" "$plain/bin/mash-t"
+cp "$root/packaging/lib.sh" "$plain/bin/lib.sh"
+chmod +x "$plain/bin/mash-t"
+cp -R "$root/packaging/i18n/messages/helpers" "$plain/i18n/messages/"
 printf '0.1.1\n' >"$plain/VERSION"
-env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" FAKE_UNAME=Darwin FAKE_RELEASE=0.2.0 \
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+  FAKE_UNAME=Darwin FAKE_RELEASE=0.2.0 \
   bash "$plain/bin/mash-update-notice" "$plain" "$data" 2>"$tmp/stderr"
 check "a non-.app location still announces" test "$(count popup)" = 1
 check "a non-.app location offers no update" grep -q 'MASH_UPDATE_CAN_APPLY=0' "$calls"
+
+# No catalog directory and no Mash bin on PATH. The real pane script resolves
+# mash-t itself and still prints English. A copy that cannot see mash-t at all
+# prints the same English instead of an empty box.
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+  MASH_UPDATE_STATUS=up-to-date MASH_UPDATE_SYSTEM=Linux \
+  MASH_UPDATE_INSTALLED=0.2.0 HERDR_PANE_ID=manual \
+  bash "$root/packaging/plugins/mash-update-notice/notice.sh" \
+  >"$tmp/status-out" 2>"$tmp/status-stderr" || true
+check "missing MASH_I18N_DIR still prints English" \
+  grep -q 'No newer Mash version found in the current APT metadata' "$tmp/status-out"
+
+mkdir -p "$tmp/a/b/c"
+cp "$root/packaging/plugins/mash-update-notice/notice.sh" "$tmp/a/b/c/notice.sh"
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+  MASH_UPDATE_STATUS=check-unavailable MASH_UPDATE_SYSTEM=Linux \
+  HERDR_PANE_ID=manual \
+  bash "$tmp/a/b/c/notice.sh" \
+  >"$tmp/status-out" 2>"$tmp/status-stderr" || true
+check "unresolvable mash-t prints English instead of an empty popup" \
+  grep -q 'Could not check for updates right now' "$tmp/status-out"
+check "unresolvable mash-t does not print the message key" \
+  grep -qv 'plugin.mash-update-notice' "$tmp/status-out"
+
+mkdir -p "$tmp/a/b/d"
+cp "$root/packaging/plugins/image-popup/view.sh" "$tmp/a/b/d/view.sh"
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" \
+  IMAGE_POPUP_FILE="$tmp/no-such.png" HERDR_PANE_ID=manual \
+  bash "$tmp/a/b/d/view.sh" \
+  >"$tmp/status-out" 2>"$tmp/status-stderr" || true
+check "image popup without mash-t prints English" \
+  grep -q 'No image to show:' "$tmp/status-out"
+
+# --- an explicitly disabled developer build never updates -------------------
+# build.sh drops Resources/updates-disabled for any target the official releases
+# do not cover. The automatic check and the manual one must both honour it.
+nochan="$tmp/nochannel/Mash.app/Contents/Resources"
+mkdir -p "$nochan/bin"
+cp "$helper" "$nochan/bin/mash-update-notice"
+cp "$fake/herdr" "$nochan/bin/herdr"
+printf '#!/bin/bash\necho "notify $*" >>"$CALLS"\n' >"$nochan/bin/mash-notify"
+chmod +x "$nochan/bin/mash-notify"
+printf '0.1.1\n' >"$nochan/VERSION"
+printf 'Updates explicitly disabled in this developer fixture.\n' >"$nochan/updates-disabled"
+
+fresh mac-disabled
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" FAKE_UNAME=Darwin FAKE_RELEASE=0.9.0 \
+  bash "$nochan/bin/mash-update-notice" "$nochan" "$data" 2>"$tmp/stderr"
+check "a build without a release channel never asks GitHub" test "$(count curl)" = 0
+check "an automatic launch announces nothing" test ! -s "$calls"
+check "no release is recorded" test ! -e "$data/local/state/update-notice"
+check "the check time is not recorded" test ! -e "$data/local/state/update-checked"
+check "the reason is logged" grep -q 'updates are disabled' "$data/local/state/update-notice.log"
+
+: >"$calls"
+env -i HOME="$tmp" PATH="$fake:$tools" CALLS="$calls" FAKE_UNAME=Darwin FAKE_RELEASE=0.9.0 \
+  bash "$nochan/bin/mash-update-notice" --manual "$nochan" "$data" 2>"$tmp/stderr"
+check "a manual check still never asks GitHub" test "$(count curl)" = 0
+check "a manual check opens a notice pane that says why" \
+  grep -q 'popup plugin pane open --plugin mash-update-notice --entrypoint notice .*MASH_UPDATE_STATUS=updates-disabled' "$calls"
+check "a manual check offers no update" grep -q 'MASH_UPDATE_CAN_APPLY=0' "$calls"
+show_status updates-disabled Darwin
+check "the pane tells the user updates are disabled" grep -q 'Updates are disabled in this build' "$tmp/status-out"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

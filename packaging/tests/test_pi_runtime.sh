@@ -31,10 +31,18 @@ for specifier in "${checks[@]}"; do
 done
 echo "Pi Codemode: PASS"
 
-# Exercise the storage API against the freshly staged pin, even on builders
-# without a host Pi. Runtime staging precedes plugin copying on both platforms.
+# The fork chords finish with Pi's own fork, through its session runtime; run
+# that against the freshly staged pin, even on builders without a host Pi.
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-"$node" "$root/packaging/plugins/fork-from-message/tests/test_pi_session.mjs" "$pi"
+"$node" "$root/packaging/tests/test_fork_from_message.mjs" "$pi"
+
+# Seeded extensions resolve typebox and pi's own packages through Pi's loader
+# aliases, from an agent directory with no node_modules.
+"$node" "$root/packaging/tests/test_pi_extensions_load.mjs" "$pi"
+
+# The paste-preview widget reads the editor text and draws through pi-tui's
+# Image component, so its render path is exercised against this pin too.
+"$node" "$root/packaging/tests/test_image_paste_preview.mjs" "$pi"
 
 # Check wizard models/auth and the embedded provider snapshot against this pin.
 # Metadata inspection must never resolve credentials or use a network.

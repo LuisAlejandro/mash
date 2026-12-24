@@ -141,6 +141,13 @@ if [ "${MASH_SKIP_GHOSTTY:-0}" = "1" ] && [ -d "$ghostty_out_cache" ]; then
   cp -a "$ghostty_out_cache/." "$product/"
   echo "reused the cached Ghostty frontend"
 else
+  # Same reason as the macOS path: seed the git+https pins from tarballs so the
+  # build never reaches Zig's git client, which fails intermittently on CI.
+  python3 "$root/packaging/zig-prefetch.py" --zig "$zig" --src "$ghostty_src" \
+    --global-cache-dir "$cache/zig/$target/global" || {
+    echo "could not seed the Ghostty dependency cache." >&2
+    exit 1
+  }
   (
     cd "$ghostty_src"
     PATH="$(dirname "$zig"):$PATH" \
@@ -280,6 +287,10 @@ mash_stage_wizard "$product" "$cache/cargo" || {
   echo "could not stage the wizard" >&2
   exit 1
 }
+mash_stage_pane_runner "$product" "$cache/cargo" || {
+  echo "could not stage the pane runner" >&2
+  exit 1
+}
 mash_stage_linux_runtime "$product" "$target" || {
   echo "could not stage the Linux runtime" >&2
   exit 1
@@ -372,7 +383,14 @@ installed_kb="$(du -sk --exclude=DEBIAN "$stage" | awk '{print $1}')"
 # and Fedora no longer ships shfmt, so on every Linux both are pinned downloads
 # setup installs into ~/.mash (packaging/assets.json).
 host_utilities="git, zoxide, eza, fzf, fd-find, bat, ripgrep, jq, git-delta, gopls"
-extra_depends="ca-certificates, rsync, xdg-utils, wl-clipboard, $host_utilities"
+# Mash's own text and the agent's replies arrive in 15 languages, four of which
+# need glyphs Ubuntu does not install by default: ja, ko and zh-CN (Noto CJK)
+# and th (Thai). Ghostty already asks fontconfig for a fallback per missing
+# glyph, so the only thing missing is a font to fall back to -- hence Depends
+# and no Ghostty font configuration. Both are in noble's main component, so
+# no universe source has to be enabled for the dependency to resolve.
+font_depends="fonts-noto-cjk, fonts-thai-tlwg"
+extra_depends="ca-certificates, rsync, xdg-utils, wl-clipboard, $font_depends, $host_utilities"
 sed -e "s#@EXTRA_DEPENDS@#$extra_depends#" \
   -e "s#@VERSION@#$version#" \
   -e "s#@ARCH@#$debarch#" \

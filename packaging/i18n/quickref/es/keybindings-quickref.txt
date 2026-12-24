@@ -1,0 +1,41 @@
+── Espacios de trabajo ──                                        ── Agentes ──
+  ⌘⌃N        Nuevo espacio de trabajo (perfil de diseño)           ⌃⇧↑ / ⌃⇧↓  Agente anterior / siguiente
+  ⌘⌃⇧N       Nuevo árbol de trabajo (perfil de diseño)             ⌃⇧1-9      Enfocar agente N
+  ⌘⌃R        Renombrar espacio de trabajo                          Esc        Interrumpir
+  ⌘⌃W        Cerrar espacio de trabajo                             ⌃C         Limpiar / salir
+  ⌘⌃⌫        Quitar árbol de trabajo                               ⇧Tab       Cambiar nivel de razonamiento
+  ⌘⌃[ / ⌘⌃]  Espacio de trabajo anterior / siguiente               ⌃O         Expandir salida de herramienta
+  ⌘⌃1-9      Cambiar al espacio de trabajo N                       ⌃P         Cambiar de modelo
+  ⌘⌃G        Ir a (navegador de sesiones)                          ⌃G         Editor externo
+  ⌘⌃O        Selector de espacios (sesiones / espacios)            ⌃⇧F        Buscar en la transcripción
+── Pestañas ──                                                     ⌥↵         Encolar seguimiento
+  ⌘T / ⌘⇧N   nueva pestaña de desarrollo (editor + agente)         ⌃⌥Z        Dictado (Pi Voice)
+  ⌘⌥T / ⌘⌥N  nueva pestaña de agente
+  ⌘⇧R        nueva pestaña de revisión (diff + agente)           ── Complementos ──
+  ⌘⇧T        reabrir pestaña cerrada
+  ⌘⇧`        nueva pestaña de terminal simple                      ⌃⇧G        Control de versiones
+  ⌘⇧[ / ⌘⇧]  Pestaña anterior / siguiente                          ⌘⇧O        Estado de contenedores
+  ⌘⇧1-9      Cambiar a la pestaña N                                ⌘⌥P        Fragmentos (ejecutor de fragmentos)
+  ⌘⇧M        Renombrar pestaña                                     ⌘P         Buscador de archivos
+  ⌘⇧W        Cerrar pestaña                                        ⌘⇧P        Paleta de comandos
+  ⌘⌥⇧[       Mover pestaña a la izquierda                          ⌘⌥⇧F       Buscar archivos y acciones
+  ⌘⌥⇧]       Mover pestaña a la derecha                            ⌘⌥L        Buscar en sesiones
+── Paneles ──                                                      ⌘K / ⌘L    Anotar -- capturar / pegar
+  ⌘⌥← ↓ ↑ →  Enfocar panel izquierda / abajo / arriba / derecha    ⌘⇧L        Anotaciones -- gestionar
+  ⌘⌥[ / ⌘⌥]  Panel anterior / siguiente                            ⌥G         Elegir enlace o ID
+  ⌘⌥\ ⌘⌥-    Dividir vertical / horizontal                         ⌘⇧X        Gestor de plugins
+  ⌘⌥W        Cerrar panel                                          ⌘⌥Y        Bifurcar agente desde un mensaje
+  ⌘⌥Z        Ampliar panel                                         ⌘⌥⇧Y       Bifurcar agente junto al panel
+  ⌘⌥R        Modo de tamaño                                        ⌘⌃Y        Bifurcar agente en un nuevo espacio de trabajo
+  ⌘⌥K        Limpiar panel
+                                                                 ── Global ──
+── Editor ──                                                       ⌘⇧I        Ayuda
+  ⌘O         Abrir archivo                                         ⌘I         Ajustes
+  ⌘S         Guardar                                               ⌘U         Desconectar
+                                                                   ⌘⌥Q        Salir y detener las sesiones
+  ⌘F         Buscar / reemplazar en el búfer                       ⌘R         Recargar configuración
+  ⌘⇧F        Buscar / reemplazar en archivos                       ⌘Y         Abrir destino de notificación
+  ⌘⇧E        Alternar explorador de archivos                       ⌘B         Alternar barra lateral
+  ⌘D         Cursor en la siguiente coincidencia                   ⌘⇧U        Buscar actualizaciones
+  ⌘⌥C        Copiar ruta del archivo
+  ⌥⇧↓        Duplicar línea

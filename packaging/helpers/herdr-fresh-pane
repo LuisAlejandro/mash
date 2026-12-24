@@ -18,13 +18,60 @@
 # process is `fresh` -- which is what the Fresh-pane detection in
 # bin/herdr-new-dev-tab and bin/telescope-files keys on. Without exec the
 # foreground would be this script and those checks would miss the pane.
+#
+# `--daemon` attaches to the shared daemon for this directory instead of
+# starting a private editor: Mash wants one editor per directory in dev tabs, so
+# every dev tab on a directory looks at the same buffers instead of paying for
+# its own copy and its own language servers.
+#
+# A bare `herdr-fresh-pane .` is shared too when its pane IS a dev tab: the left
+# pane of a tab split once, left to right. Herdr replays the resume command each
+# pane last reported, so tabs created before the shared editor existed replay
+# `herdr-fresh-pane .` forever; without this they would never migrate. It also
+# covers telescope's new-tab path and sesh, which build the same layout. Any
+# other shape (a single pane, a custom layout) keeps a private editor.
+#
+# Extra arguments are dropped in daemon mode. They cannot reach the daemon --
+# the spawner forwards only the session name, the ssh url and the locale -- so
+# passing them would only invite the belief that they did something.
 set -eu
 
+daemon=0
+case "${1:-}" in
+--daemon)
+	daemon=1
+	shift
+	;;
+esac
+
 herdr="${HERDR_BIN_PATH:-herdr}"
+here="$(dirname "$0")"
+
+# True when pane $1 is the left pane of a tab split exactly once, left to right.
+# The tab's layout is restored before its panes start, so a resumed pane sees
+# its final shape. No python3 or no answer from Herdr means private: the safe
+# default, since a private editor is what every pane had before.
+dev_tab_left() {
+	"$herdr" pane layout --pane "$1" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    layout = json.load(sys.stdin)["result"]["layout"]
+    panes, splits = layout["panes"], layout["splits"]
+    if len(panes) != 2 or len(splits) != 1 or splits[0]["direction"] != "right":
+        sys.exit(1)
+    left = min(panes, key=lambda p: p["rect"]["x"])
+    sys.exit(0 if left["pane_id"] == sys.argv[1] else 1)
+except Exception:
+    sys.exit(1)
+' "$1" 2>/dev/null
+}
 
 if pane="$("$herdr" pane current 2>/dev/null |
-	sed -n 's/.*"pane_id":"\([^"]*\)".*/\1/p' | head -n 1)" && [ -n "$pane" ]; then
+	"$here/herdr-json" pane_id)" && [ -n "$pane" ]; then
 	"$herdr" pane input --pane "$pane" --right-click pane >/dev/null 2>&1 || true
+	if [ "$daemon" = 0 ] && [ "$#" = 1 ] && [ "$1" = . ] && dev_tab_left "$pane"; then
+		daemon=1
+	fi
 
 	# Report the command that reopens this pane, so a Herdr server restart brings
 	# Fresh back instead of leaving a shell. Herdr only resumes panes it knows how
@@ -46,8 +93,35 @@ if pane="$("$herdr" pane current 2>/dev/null |
 	# reporter source, so with one shared name a restart reopened only the first
 	# dev tab's Fresh and left every other one a bare shell, then dropped their
 	# resume command from the next save. test_fresh_pane_resume.sh covers it.
+	resume='herdr-fresh-pane .'
+	if [ "$daemon" = 1 ]; then
+		resume='herdr-fresh-pane --daemon .'
+		# Mark the pane as shared for the split-ratio sync. Only panes that
+		# attach to a daemon need the workspace's dev tabs kept at one size:
+		# the daemon draws a single grid, now sized by the last-used client in
+		# Fresh 0.5.7. Different-size views still clip or letterbox. A private
+		# editor is unaffected and is deliberately left untagged.
+		"$herdr" pane report-metadata "$pane" --source "fresh-daemon" \
+			--token mash-fresh-daemon=1 >/dev/null 2>&1 || true
+	fi
 	"$herdr" pane report-agent "$pane" --source "fresh-pane:$pane" --agent fresh \
-		--state idle --seq "$(date +%s)" -- herdr-fresh-pane . >/dev/null 2>&1 || true
+		--state idle --seq "$(date +%s)" -- $resume >/dev/null 2>&1 || true
 fi
 
+# Show the startup label, then give Fresh the real PTY. A proxy would hide its
+# PID from show_file, telescope and the parker. An asynchronous spinner can
+# erase a fast editor's first frame, so Fresh deliberately uses the static
+# startup label rather than either kind of animation.
+mash-pane-starting editor "${pane:-}" >/dev/null 2>&1 || true
+
+if [ "$daemon" = 1 ]; then
+	# Only this explicit project-entry path asks a newly created daemon for
+	# the directory explorer policy. A saved user-closed tree stays closed.
+	export MASH_FRESH_DIRECTORY_ENTRY=1
+	exec fresh -a
+fi
+# Fresh 0.5.2+ sends a bare `fresh` to one shared background daemon unless
+# `auto_attach` is off, which Mash's seeded config sets. That default does not
+# apply here: dev tabs ask for the shared editor explicitly with `--daemon`
+# above, and a plain `fresh <path>` pane keeps its own editor.
 exec fresh "$@"

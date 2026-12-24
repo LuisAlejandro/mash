@@ -6,6 +6,10 @@
       "os": "macos",
       "arch": "arm64"
     },
+    "macos-amd64": {
+      "os": "macos",
+      "arch": "amd64"
+    },
     "linux-amd64": {
       "os": "linux",
       "arch": "amd64"
@@ -17,6 +21,7 @@
   },
   "supportedTargets": [
     "macos-arm64",
+    "macos-amd64",
     "linux-amd64",
     "linux-arm64"
   ],
@@ -36,6 +41,7 @@
     "fresh",
     "pi",
     "pi-codemode",
+    "pi-ai",
     "pi-voice",
     "node",
     "python",
@@ -70,6 +76,7 @@
     "prettier-plugin-svelte",
     "annotate",
     "herdr-terminal-notifier",
+    "terminal-notifier",
     "fullerzz.sesh",
     "herdr.auto-title",
     "persiyanov.reviewr",
@@ -91,9 +98,10 @@
       "install": "bundled",
       "repo": "LuisAlejandro/ghostty",
       "ref": "fork-main",
-      "commit": "6bbdef76dce3d841bcbacaa3fea7a1bcf5ddce1f",
+      "commit": "9ce916c41a71e9f3c914ae5a3d682295d0ce1c75",
       "frontends": {
         "macos-arm64": "swift",
+        "macos-amd64": "swift",
         "linux-amd64": "gtk",
         "linux-arm64": "gtk"
       }
@@ -110,54 +118,66 @@
       ]
     },
     "herdr": {
-      "version": "0.9.3",
+      "version": "0.9.5",
       "strategy": "binary",
       "install": "bundled",
       "artifacts": {
         "macos-arm64": {
-          "url": "https://ghcr.io/v2/homebrew/core/herdr/blobs/sha256:d381e8af36dc499593101d33b80098dd7316ba9f167b1535e4eeb76b2ac2e58a",
-          "sha256": "d381e8af36dc499593101d33b80098dd7316ba9f167b1535e4eeb76b2ac2e58a",
+          "url": "https://ghcr.io/v2/homebrew/core/herdr/blobs/sha256:f1a0773148e4ad392a75123f6ac6f23031d8957c658bb5525528aab12015bee5",
+          "sha256": "f1a0773148e4ad392a75123f6ac6f23031d8957c658bb5525528aab12015bee5",
           "archive": "tar.gz",
           "member": "bin/herdr"
         },
+        "macos-amd64": {
+          "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.3/herdr-macos-x86_64",
+          "sha256": "db62d548ff3e832b087a96b1894a08d26be3905f1830309cd556783f215d4054",
+          "archive": "raw",
+          "member": "herdr-macos-x86_64"
+        },
         "linux-amd64": {
-          "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.3/herdr-linux-x86_64",
-          "sha256": "18a8dc65f1c2fa485884344356dea1cfd911c6f06cf46fa78e193f4087f4dba7",
+          "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64",
+          "sha256": "14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d",
           "archive": "raw",
           "member": "herdr-linux-x86_64"
         },
         "linux-arm64": {
-          "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.3/herdr-linux-aarch64",
-          "sha256": "4de7aa3e25678812e92960de64f7c2aaa1bca1f0f80a3c5e559837e231e1f5c0",
+          "url": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64",
+          "sha256": "17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c",
           "archive": "raw",
           "member": "herdr-linux-aarch64"
         }
       }
     },
     "fresh": {
-      "version": "0.5.1",
+      "version": "0.5.7",
       "strategy": "source",
       "install": "bundled",
       "artifacts": {
         "*": {
-          "url": "https://github.com/sinelaw/fresh/archive/refs/tags/v0.5.1.tar.gz",
-          "sha256": "3472273fcf77b019922b32ddffad061cc068bfb260344865c239c8eb056d92bf",
+          "url": "https://github.com/sinelaw/fresh/archive/refs/tags/v0.5.7.tar.gz",
+          "sha256": "3ab409970e18e692ed7a046bc0c27f4a68119858928e4b4b499e992dc7a0a118",
           "archive": "tar.gz",
-          "member": "fresh-0.5.1"
+          "member": "fresh-0.5.7"
         }
       }
     },
     "pi": {
-      "version": "1.1.0",
+      "version": "1.5.0",
       "strategy": "npm",
       "install": "bundled",
       "package": "@earendil-works/pi-coding-agent"
     },
     "pi-codemode": {
-      "version": "1.1.0",
+      "version": "1.5.0",
       "strategy": "npm",
       "install": "bundled",
       "package": "@earendil-works/pi-codemode"
+    },
+    "pi-ai": {
+      "version": "1.5.0",
+      "strategy": "npm",
+      "install": "bundled",
+      "package": "@earendil-works/pi-ai"
     },
     "node": {
       "version": "24.16.0",
@@ -169,6 +189,12 @@
           "sha256": "39189dab4eeb15706c424af0ac08a3044c9e48f7db12a7d77f6b7aafc7dd5df6",
           "archive": "tar.gz",
           "member": "node-v24.16.0-darwin-arm64"
+        },
+        "macos-amd64": {
+          "url": "https://nodejs.org/dist/v24.16.0/node-v24.16.0-darwin-x64.tar.gz",
+          "sha256": "298b4c7b3cb80765c8703e42b90324a4ece3b6634947b89e769c3c980ab55185",
+          "archive": "tar.gz",
+          "member": "node-v24.16.0-darwin-x64"
         },
         "linux-amd64": {
           "url": "https://nodejs.org/dist/v24.16.0/node-v24.16.0-linux-x64.tar.gz",
@@ -195,6 +221,12 @@
           "archive": "tar.gz",
           "member": "python"
         },
+        "macos-amd64": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-x86_64-apple-darwin-install_only.tar.gz",
+          "sha256": "8e9cb087305bfb8969f68a905f79f41469d4aa5220c1aa71ada7fc9953bdba0f",
+          "archive": "tar.gz",
+          "member": "python"
+        },
         "linux-amd64": {
           "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261003/cpython-3.13.16%2B20261003-x86_64-unknown-linux-gnu-install_only.tar.gz",
           "sha256": "0a0272910b10417c659a9312fb3f2d7a6d774da7bd510999be7a3ba83273dc1f",
@@ -215,25 +247,31 @@
       "install": "host"
     },
     "lazygit": {
-      "version": "0.65.1",
+      "version": "0.66.2",
       "strategy": "binary",
       "install": "bundled",
       "artifacts": {
         "macos-arm64": {
-          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.65.1/lazygit_0.65.1_darwin_arm64.tar.gz",
-          "sha256": "65a367c6ea9a88efebaaf7998a6835eedb987e04916cef677264ff9b31b1b13e",
+          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.66.2/lazygit_0.66.2_darwin_arm64.tar.gz",
+          "sha256": "fadda59ae7665ba556fcbaa704c7eade6e40d016d3f3b25d6327dd1f3f906a0c",
+          "archive": "tar.gz",
+          "member": "lazygit"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.65.1/lazygit_0.65.1_darwin_x86_64.tar.gz",
+          "sha256": "fde13daf583511aa24c42ca154911643231a5af784c7cdd8117264b2fc035b33",
           "archive": "tar.gz",
           "member": "lazygit"
         },
         "linux-amd64": {
-          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.65.1/lazygit_0.65.1_linux_x86_64.tar.gz",
-          "sha256": "02beacbcda0fa342e50ae3480ba8147307353af3fb28e1d5f790e02329c201a6",
+          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.66.2/lazygit_0.66.2_linux_x86_64.tar.gz",
+          "sha256": "158efc9ddfa1241fab5fb3526bb442c8dc6c4b1904d73213b9e4e93e03c52034",
           "archive": "tar.gz",
           "member": "lazygit"
         },
         "linux-arm64": {
-          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.65.1/lazygit_0.65.1_linux_arm64.tar.gz",
-          "sha256": "49abecdf6adf4f2dfdb11bf7b9bfada267ea523612ed809d1c6d87f6c04000a7",
+          "url": "https://github.com/jesseduffield/lazygit/releases/download/v0.66.2/lazygit_0.66.2_linux_arm64.tar.gz",
+          "sha256": "79a3161eeb642f0473e23db6341f7baabd4a5933e921a9c1167c5d5c765c41a4",
           "archive": "tar.gz",
           "member": "lazygit"
         }
@@ -247,6 +285,12 @@
         "macos-arm64": {
           "url": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Darwin_arm64.tar.gz",
           "sha256": "4a54d7b4abdf255b2bce9806641eac5568d5b7fbc820c1b5d3f9e34ea1367d60",
+          "archive": "tar.gz",
+          "member": "lazydocker"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/lazydocker_0.25.2_Darwin_x86_64.tar.gz",
+          "sha256": "af70b6e234089aa24924db25fc201d17f224e76d334e743e4595d30cf83a013b",
           "archive": "tar.gz",
           "member": "lazydocker"
         },
@@ -275,6 +319,12 @@
           "archive": "tar.gz",
           "member": "pet"
         },
+        "macos-amd64": {
+          "url": "https://github.com/knqyf263/pet/releases/download/v1.0.1/pet_1.0.1_darwin_amd64.tar.gz",
+          "sha256": "463504d65d898ea62ef38d513e852fb4e9068993276a600085947231237a4ff9",
+          "archive": "tar.gz",
+          "member": "pet"
+        },
         "linux-amd64": {
           "url": "https://github.com/knqyf263/pet/releases/download/v1.0.1/pet_1.0.1_linux_amd64.tar.gz",
           "sha256": "be6ca6b64953f3c63430b1519382bdf56a062a03944b9a3723513b285c91dd20",
@@ -300,6 +350,12 @@
           "archive": "raw",
           "member": "viu-aarch64-apple-darwin"
         },
+        "macos-amd64": {
+          "url": "https://github.com/atanunq/viu/releases/download/v1.6.1/viu-x86_64-apple-darwin",
+          "sha256": "5caacc8c8bcac5eb1b0e933947e01a1fb412211b9d40f925610636cb7e13154a",
+          "archive": "raw",
+          "member": "viu-x86_64-apple-darwin"
+        },
         "linux-amd64": {
           "url": "https://github.com/atanunq/viu/releases/download/v1.6.1/viu-x86_64-unknown-linux-musl",
           "sha256": "f108265ff0441406290d5f53f64a2b88d4db530a7389a5dcd771bf782aa3ec6e",
@@ -315,25 +371,31 @@
       }
     },
     "atuin": {
-      "version": "18.23.0",
+      "version": "18.24.5",
       "strategy": "binary",
       "install": "bundled",
       "artifacts": {
         "macos-arm64": {
-          "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-aarch64-apple-darwin.tar.gz",
-          "sha256": "c988be1cde19cd7295ce64bc8b955d42fb1855e5227cb640c87fc09c8408c3fc",
+          "url": "https://github.com/atuinsh/atuin/releases/download/v18.24.5/atuin-aarch64-apple-darwin.tar.gz",
+          "sha256": "644e92d5667e2ebbc00758c71d5974bc907d238eaa6cdc32b24eb73dce7f9a5a",
           "archive": "tar.gz",
           "member": "atuin-aarch64-apple-darwin/atuin"
         },
+        "macos-amd64": {
+          "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-x86_64-apple-darwin.tar.gz",
+          "sha256": "f87ff4bef3f818f81474713dfc964008793a77ade12f8076f9a82237695a587a",
+          "archive": "tar.gz",
+          "member": "atuin-x86_64-apple-darwin/atuin"
+        },
         "linux-amd64": {
-          "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-x86_64-unknown-linux-gnu.tar.gz",
-          "sha256": "5cf46e926b696a9b23a3c61ef3cb00f8f7c156d1d7b7967a3b51741653b48ba3",
+          "url": "https://github.com/atuinsh/atuin/releases/download/v18.24.5/atuin-x86_64-unknown-linux-gnu.tar.gz",
+          "sha256": "e16a95f10e9592543d2d578e44c2f1dccf89b57915c2e2c6935b435b3f43cee4",
           "archive": "tar.gz",
           "member": "atuin-x86_64-unknown-linux-gnu/atuin"
         },
         "linux-arm64": {
-          "url": "https://github.com/atuinsh/atuin/releases/download/v18.23.0/atuin-aarch64-unknown-linux-gnu.tar.gz",
-          "sha256": "21869faff1fedb9f8fb27837136567b089bcd588d21252533d5b314605517ae2",
+          "url": "https://github.com/atuinsh/atuin/releases/download/v18.24.5/atuin-aarch64-unknown-linux-gnu.tar.gz",
+          "sha256": "ae4228314f6b33705fe584dce58a2910b8e19fbeb8b652263ee7b66cc7e87a59",
           "archive": "tar.gz",
           "member": "atuin-aarch64-unknown-linux-gnu/atuin"
         }
@@ -385,6 +447,12 @@
           "archive": "zip",
           "member": "gh_2.103.3_macOS_arm64/bin/gh"
         },
+        "macos-amd64": {
+          "url": "https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_macOS_amd64.zip",
+          "sha256": "a2f86418f4350ae6e9ec60d5000bdf7665728436946a97fc27fe50e6ae752682",
+          "archive": "zip",
+          "member": "gh_2.103.3_macOS_amd64/bin/gh"
+        },
         "linux-amd64": {
           "url": "https://github.com/cli/cli/releases/download/v2.103.3/gh_2.103.3_linux_amd64.tar.gz",
           "sha256": "4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d",
@@ -410,25 +478,31 @@
       "install": "user"
     },
     "rust-analyzer": {
-      "version": "2026-09-28",
+      "version": "2026-11-02",
       "strategy": "binary",
       "install": "user",
       "artifacts": {
         "macos-arm64": {
-          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-aarch64-apple-darwin.gz",
-          "sha256": "54ec873d8996e2c127d758bf45d4eacb6d3371dae4f6f6d5d3f05cedbae5fd59",
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-02/rust-analyzer-aarch64-apple-darwin.gz",
+          "sha256": "d10ca0a10e386f74ca36847b3df2ad5ab6f1328feeb1591467b3724f3fd8e8cf",
+          "archive": "gz",
+          "member": "rust-analyzer"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-x86_64-apple-darwin.gz",
+          "sha256": "d032c0eb75e4597cc8ffc35ea4cdbd9eecc8341936b6edac6749e679fc3f0682",
           "archive": "gz",
           "member": "rust-analyzer"
         },
         "linux-amd64": {
-          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-x86_64-unknown-linux-gnu.gz",
-          "sha256": "23f711d86b5f826e22886f01d7355dc01e0f4c1357dafa29710a95b903b48c85",
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-02/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+          "sha256": "5249da68c3f36bb77ea7d401824f5e8bd8d0a47a162daf5f72208eb7c1bf1500",
           "archive": "gz",
           "member": "rust-analyzer"
         },
         "linux-arm64": {
-          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-aarch64-unknown-linux-gnu.gz",
-          "sha256": "03bad9c3dabb0f07a2678d5f9f8f1575a3742ea141506e14b3a26b42a1f896f3",
+          "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-11-02/rust-analyzer-aarch64-unknown-linux-gnu.gz",
+          "sha256": "4f8699eaee4231df5a5ffd477106ecae3bf6328918a60de742798912ecff6869",
           "archive": "gz",
           "member": "rust-analyzer"
         }
@@ -440,6 +514,12 @@
       "install": "user",
       "artifacts": {
         "macos-arm64": {
+          "url": "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-macos",
+          "sha256": "6a801c17b5ac0dba69787c5282b3b3bd416e66c96253fae098d311c6bbd1833b",
+          "archive": "raw",
+          "member": "marksman-macos"
+        },
+        "macos-amd64": {
           "url": "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-macos",
           "sha256": "6a801c17b5ac0dba69787c5282b3b3bd416e66c96253fae098d311c6bbd1833b",
           "archive": "raw",
@@ -467,6 +547,12 @@
         "macos-arm64": {
           "url": "https://github.com/latex-lsp/texlab/releases/download/v5.26.0/texlab-aarch64-macos.tar.gz",
           "sha256": "af7972ffd230711ba04ada9b69cc32ce9111d9196ba69538062872faefdbee56",
+          "archive": "tar.gz",
+          "member": "texlab"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/latex-lsp/texlab/releases/download/v5.26.0/texlab-x86_64-macos.tar.gz",
+          "sha256": "6091611f756b28e1a57612b130c196df4b0bb6e22dde5cf5d890578513397daf",
           "archive": "tar.gz",
           "member": "texlab"
         },
@@ -507,7 +593,12 @@
           "archive": "raw",
           "member": "latexindent-linux-arm64"
         }
-      }
+      },
+      "targets": [
+        "macos-arm64",
+        "linux-amd64",
+        "linux-arm64"
+      ]
     },
     "bash-language-server": {
       "version": "5.8.1",
@@ -516,13 +607,13 @@
       "package": "bash-language-server"
     },
     "typescript-language-server": {
-      "version": "6.0.1",
+      "version": "6.0.3",
       "strategy": "npm",
       "install": "user",
       "package": "typescript-language-server"
     },
     "yaml-language-server": {
-      "version": "1.24.0",
+      "version": "2.0.0",
       "strategy": "npm",
       "install": "user",
       "package": "yaml-language-server"
@@ -534,7 +625,7 @@
       "package": "@tailwindcss/language-server"
     },
     "svelte-language-server": {
-      "version": "0.18.4",
+      "version": "0.18.6",
       "strategy": "npm",
       "install": "user",
       "package": "svelte-language-server"
@@ -552,13 +643,13 @@
       "package": "python-lsp-server"
     },
     "pi-subagents": {
-      "version": "0.76.0",
+      "version": "0.85.0",
       "strategy": "npm",
       "install": "bundled",
       "package": "pi-subagents"
     },
     "pi-ask-user": {
-      "version": "0.17.0",
+      "version": "0.17.2",
       "strategy": "npm",
       "install": "bundled",
       "package": "pi-ask-user"
@@ -570,7 +661,7 @@
       "package": "@krfantasy/pi-monokai-pro"
     },
     "pi-web-search": {
-      "version": "1.6.0",
+      "version": "1.7.0",
       "strategy": "npm",
       "install": "bundled",
       "package": "pi-web-search"
@@ -605,7 +696,7 @@
       }
     },
     "prettier": {
-      "version": "3.9.9",
+      "version": "3.9.10",
       "strategy": "npm",
       "install": "user",
       "package": "prettier"
@@ -632,32 +723,49 @@
       "ref": "master",
       "commit": "321cb6e18df7c5e42030c019ed9e7c812f8998f5",
       "targets": [
-        "macos-arm64"
+        "macos-arm64",
+        "macos-amd64"
       ]
     },
+    "terminal-notifier": {
+      "version": "2.0.0",
+      "strategy": "binary",
+      "install": "bundled",
+      "targets": [
+        "macos-amd64"
+      ],
+      "artifacts": {
+        "macos-amd64": {
+          "url": "https://github.com/julienXX/terminal-notifier/releases/download/2.0.0/terminal-notifier-2.0.0.zip",
+          "sha256": "316e767d979d12adb12c3538931b245108f8b1064af44087414c096cb3376d0c",
+          "archive": "zip",
+          "member": "terminal-notifier.app/Contents/MacOS/terminal-notifier"
+        }
+      }
+    },
     "fullerzz.sesh": {
-      "version": "0.14.0",
+      "version": "0.16.0",
       "strategy": "git",
       "install": "bundled",
       "repo": "fullerzz/herdr-plugin-sesh",
-      "ref": "v0.14.0",
-      "commit": "ed6d355933923c2c150fc3b466bafb619c0af7ea"
+      "ref": "v0.16.0",
+      "commit": "56ebe016c394eada4acc7f70bcb999b01932daf9"
     },
     "herdr.auto-title": {
-      "version": "0.9.1",
+      "version": "0.20.0",
       "strategy": "git",
       "install": "bundled",
       "repo": "kryptamine/herdr-auto-title",
-      "ref": "v0.9.1",
-      "commit": "bb74c548c3a9f8efb7b898809a29145c2729dac2"
+      "ref": "v0.20.0",
+      "commit": "d8603171bde954fa2db57bf6013c548daa6f58c1"
     },
     "persiyanov.reviewr": {
-      "version": "0.39.0",
+      "version": "0.49.1",
       "strategy": "git",
       "install": "bundled",
       "repo": "persiyanov/herdr-reviewr",
-      "ref": "v0.39.0",
-      "commit": "cd618b48dc1f4d2cc092f3f26827ac72fb44773e"
+      "ref": "v0.49.1",
+      "commit": "92c51e2bd4e2caf42fa00bc193ae2f48955df64f"
     },
     "herdr-workspace": {
       "version": "0.1.2",
@@ -674,19 +782,19 @@
       "ref": "packaging/plugins/telescope"
     },
     "ray.plugin-manager": {
-      "version": "0.5.0",
-      "strategy": "git",
-      "install": "bundled",
-      "repo": "speardragon/herdr-plugin-manager",
-      "ref": "v0.5.0",
-      "commit": "e4fef2693728a36cbb389af033a389cad2257869"
-    },
-    "mash-programming-skills": {
       "version": "0.6.0",
       "strategy": "git",
       "install": "bundled",
+      "repo": "speardragon/herdr-plugin-manager",
+      "ref": "v0.6.0",
+      "commit": "8ed222ab7efe735b3ef5e037e7ee81d6d7650e4e"
+    },
+    "mash-programming-skills": {
+      "version": "0.6.3",
+      "strategy": "git",
+      "install": "bundled",
       "repo": "LuisAlejandro/mash-programming-skills",
-      "ref": "0.6.0"
+      "ref": "0.6.3"
     },
     "sentrux": {
       "version": "0.5.7",
@@ -717,53 +825,64 @@
           "grammars_url": "https://github.com/sentrux/sentrux/releases/download/v0.5.7/grammars-linux-aarch64.tar.gz",
           "grammars_sha256": "f1fb8b4d10f962f3cdca71eaf68662dfa971e50e22d3b8947d1bc229c417f253"
         }
-      }
+      },
+      "targets": [
+        "macos-arm64",
+        "linux-amd64",
+        "linux-arm64"
+      ]
     },
     "hindsight-embed": {
-      "version": "0.8.3",
+      "version": "1.2.0",
       "strategy": "pip",
       "install": "user",
       "package": "hindsight-embed"
     },
     "hindsight-api": {
-      "version": "0.8.3",
+      "version": "1.2.0",
       "strategy": "pip",
       "install": "user",
       "package": "hindsight-api-slim"
     },
     "cua-driver": {
-      "version": "0.33.3",
+      "version": "0.38.0",
       "strategy": "binary",
       "install": "user",
       "artifacts": {
         "macos-arm64": {
-          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.33.3/cua-driver-rs-0.33.3-darwin-arm64.tar.gz",
-          "sha256": "4c477303dd83b36d169e367c02483923337ed8d1de48afaf0eca6f448b109585",
+          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/cua-driver-rs-0.38.0-darwin-arm64.tar.gz",
+          "sha256": "5f71191c082ca07c9dfc13b7c9a6eec60a82818c245a93534cc0eb7911471d72",
           "archive": "tar.gz",
-          "member": "cua-driver-rs-0.33.3-darwin-arm64"
+          "member": "cua-driver-rs-0.38.0-darwin-arm64"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/cua-driver-rs-0.38.0-darwin-x86_64.tar.gz",
+          "sha256": "68721a916f2d9b20233a14623e0f663caf6130ba9018465a57a178120d96bc4e",
+          "archive": "tar.gz",
+          "member": "cua-driver-rs-0.38.0-darwin-x86_64"
         },
         "linux-amd64": {
-          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.33.3/cua-driver-rs-0.33.3-linux-x86_64.tar.gz",
-          "sha256": "ec3e2816bc0321ba6c606b59b9cfc1eb6d08ce51029e9169114058d1131de420",
+          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/cua-driver-rs-0.38.0-linux-x86_64.tar.gz",
+          "sha256": "a305cbd531f94d6413c5db300c33df68e3adbe8b92b9604cf8e645c5f6cb1fa3",
           "archive": "tar.gz",
-          "member": "cua-driver-rs-0.33.3-linux-x86_64"
+          "member": "cua-driver-rs-0.38.0-linux-x86_64"
         },
         "linux-arm64": {
-          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.33.3/cua-driver-rs-0.33.3-linux-arm64.tar.gz",
-          "sha256": "ae0697ed784e042707eba80d854d5e68372ead545f83ad5f04ef1ca987daa4c2",
+          "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/cua-driver-rs-0.38.0-linux-arm64.tar.gz",
+          "sha256": "ed8a51125ade8807c7717c3dde13d62bd31e6275e6b5e2446cf018d0b01d93b3",
           "archive": "tar.gz",
-          "member": "cua-driver-rs-0.33.3-linux-arm64"
+          "member": "cua-driver-rs-0.38.0-linux-arm64"
         }
       }
     },
     "agent-browser": {
-      "version": "0.38.2",
+      "version": "0.41.2",
       "strategy": "npm",
       "install": "user",
       "package": "agent-browser"
     },
     "chrome-devtools-mcp": {
-      "version": "1.10.1",
+      "version": "1.12.0",
       "strategy": "npm",
       "install": "user",
       "package": "chrome-devtools-mcp"
@@ -782,6 +901,12 @@
         "macos-arm64": {
           "url": "https://static.rust-lang.org/dist/rust-1.98.1-aarch64-apple-darwin.tar.gz",
           "sha256": "cfc171d8120d401b10a1028c52646dd8e00e3e66852f949061ce087845f55afd",
+          "archive": "tar.gz",
+          "member": "."
+        },
+        "macos-amd64": {
+          "url": "https://static.rust-lang.org/dist/rust-1.98.1-x86_64-apple-darwin.tar.gz",
+          "sha256": "443a1165abbac41c9143b83ff837c0fb1d8c03d2f8fb1da27427bc9fc646aad3",
           "archive": "tar.gz",
           "member": "."
         },
@@ -810,6 +935,12 @@
           "archive": "tar.gz",
           "member": "."
         },
+        "macos-amd64": {
+          "url": "https://go.dev/dl/go1.26.4.darwin-amd64.tar.gz",
+          "sha256": "05dc9b5f9997744520aaebb3d5deaa7c755371aebbfb7f97c2511a9f3367538d",
+          "archive": "tar.gz",
+          "member": "."
+        },
         "linux-amd64": {
           "url": "https://go.dev/dl/go1.26.4.linux-amd64.tar.gz",
           "sha256": "1153d3d50e0ac764b447adfe05c2bcf08e889d42a02e0fe0259bd47f6733ad7f",
@@ -832,6 +963,12 @@
         "macos-arm64": {
           "url": "https://github.com/starship/starship/releases/download/v1.27.0/starship-aarch64-apple-darwin.tar.gz",
           "sha256": "5362da8cb2928f98f3ce0ffda697cf0f8de70081db000dae316d6d3a404f6cf0",
+          "archive": "tar.gz",
+          "member": "starship"
+        },
+        "macos-amd64": {
+          "url": "https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-apple-darwin.tar.gz",
+          "sha256": "344e4d38787e0aa86dd522ae5462e6fb6da1227691f81a79ffed480a4563ccb3",
           "archive": "tar.gz",
           "member": "starship"
         },

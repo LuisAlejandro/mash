@@ -11,9 +11,13 @@ bundle provides, before any dependency has been installed.
     assets.py validate                 # schema + integrity of the manifest
     assets.py pins                     # the projection packaging/pins.txt holds
     assets.py check <pins-path>        # compare the file against the manifest
+    assets.py export                   # the pins the release workflow clones from
     assets.py resolve <component> <target>
     assets.py target                   # this host's target name
     assets.py components <target>      # components that must resolve
+    assets.py applies <component> <target>
+                                       # exit 0 pinned for the target, 4 scoped out of
+                                       # it by the manifest, 1 unknown
 """
 
 from __future__ import annotations
@@ -327,12 +331,60 @@ def _main(argv: list[str]) -> int:
         print(host_target())
         return 0
 
+    if command == "export":
+        # The release workflow must not restate a pin. A copy that drifts is a
+        # build that only fails once it runs: 0.5.0 shipped a stale skills pin
+        # that way and died in all four artifact jobs. These are the values
+        # artifacts.yml needs to clone and verify the pinned sources, as
+        # GITHUB_ENV/GITHUB_OUTPUT lines. Both components apply to every
+        # target, so the host's target is enough to resolve them.
+        target = normalise_target(argv[2]) if len(argv) > 2 else host_target()
+        wanted = {
+            "GHOSTTY_FORK": ("ghostty", "repo"),
+            "GHOSTTY_FORK_REF": ("ghostty", "ref"),
+            "GHOSTTY_FORK_COMMIT": ("ghostty", "commit"),
+            "SKILLS_REPO": ("mash-programming-skills", "repo"),
+            "SKILLS_VERSION": ("mash-programming-skills", "version"),
+            "SKILLS_REF": ("mash-programming-skills", "ref"),
+        }
+        resolved: dict[str, dict] = {}
+        try:
+            for component, _ in wanted.values():
+                if component not in resolved:
+                    resolved[component] = manifest.resolve(component, target)
+        except AssetError as error:
+            print(f"assets: {error}", file=sys.stderr)
+            return 1
+        for env_name, (component, field) in wanted.items():
+            value = resolved[component].get(field)
+            if not value:
+                print(f"assets: {component!r} has no {field} to export", file=sys.stderr)
+                return 1
+            print(f"{env_name}={value}")
+        return 0
+
     if command == "components":
         target = normalise_target(argv[2]) if len(argv) > 2 else host_target()
         for name in manifest.components:
             if manifest.applies_to(name, target):
                 print(name)
         return 0
+
+    if command == "applies":
+        # Installers need to tell a tool that does not exist for a platform (its
+        # upstream publishes no build there, so the manifest scopes it out) from
+        # one that failed to install. 4 is the same status mash-tool-install
+        # reports, so the setup wizard can skip the first and stop on the second.
+        if len(argv) < 4:
+            print("usage: assets.py applies <component> <target>", file=sys.stderr)
+            return 2
+        try:
+            manifest._component(argv[2])
+            target = normalise_target(argv[3])
+        except AssetError as error:
+            print(f"assets: {error}", file=sys.stderr)
+            return 1
+        return 0 if manifest.applies_to(argv[2], target) else 4
 
     if command == "specs":
         # One pinned install spec per line, for the installers that take the

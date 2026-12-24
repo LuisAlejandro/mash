@@ -19,7 +19,28 @@ set -eu
 herdr="${HERDR_BIN_PATH:-herdr}"
 # FRESH_RATIO is read by bin/herdr-dev-tab-fill (inherited through the
 # environment), not here.
-dev_tab_fill="${DEV_TAB_FILL_BIN:-$(command -v herdr-dev-tab-fill || true)}"
+# The layout builder, which lives beside the other Mash helpers rather than in
+# this plugin. Resolving it by name alone makes the hook depend on the PATH Herdr
+# happens to give a plugin command: when that PATH lacks Mash's bin directory the
+# lookup finds nothing, the check below exits 0, and the "+" press produces a
+# single pane stuck on "Starting the editor" -- with no error anywhere, because a
+# hook that declines and a hook that ran are indistinguishable. Ask the plugin's
+# own location first, then PATH.
+find_dev_tab_fill() {
+    local candidate
+    for candidate in \
+        "${DEV_TAB_FILL_BIN:-}" \
+        "${HERDR_PLUGIN_ROOT:+$HERDR_PLUGIN_ROOT/../../bin/herdr-dev-tab-fill}" \
+        "$PWD/../../bin/herdr-dev-tab-fill" \
+        "$(dirname "${BASH_SOURCE[0]}")/../../bin/herdr-dev-tab-fill" \
+        "$(command -v herdr-dev-tab-fill 2>/dev/null || true)"; do
+        [ -n "$candidate" ] && [ -x "$candidate" ] || continue
+        printf '%s\n' "$candidate"
+        return 0
+    done
+    return 1
+}
+dev_tab_fill="$(find_dev_tab_fill || true)"
 
 json="${HERDR_PLUGIN_EVENT_JSON:-}"
 [ -n "$json" ] || exit 0
@@ -82,7 +103,10 @@ for p in panes:
 # tab creation can catch one of those instead of the shell and wrongly conclude
 # this is not a bare tab. That race is why the feature was intermittent: the
 # same chord sometimes enriched and sometimes did not. Wait for the foreground
-# process to repeat, which means startup has stopped churning.
+# shell process to repeat, which means startup has stopped churning. The
+# foreground list is unordered: the quiet startup shell's background grace
+# timer can appear first. Prefer the entry matching shell_pid, or a stable
+# `sleep` would be mistaken for the application and the hook would decline.
 fg=""
 prev="__unset__"
 for _ in $(seq 1 40); do
@@ -94,7 +118,12 @@ except Exception:
     sys.exit(0)
 procs = info.get("foreground_processes") or []
 if procs:
-    print(procs[0].get("name") or "")
+    shell_pid = info.get("shell_pid")
+    shell = next((p for p in procs if p.get("pid") == shell_pid), None)
+    # No shell in the foreground group means an actual program owns the pane.
+    # Keep the existing settle/skip path for plugin panes such as reviewr.
+    foreground = shell if shell is not None else procs[0]
+    print(foreground.get("name") or "")
 ' 2>/dev/null || true)"
 	if [ -n "$now" ] && [ "$now" = "$prev" ]; then
 		fg="$now"

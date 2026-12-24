@@ -21,24 +21,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Both are pinned because neither is free to drift. Ghostty upstream pins a
-  # Zig version and fails compilation on a mismatch, and the fork requires
-  # 0.16.0; the fork commit is what makes a release reproducible.
+  # The one pin that is not a manifest component: Zig is a build-time tool the
+  # Ghostty build needs at an exact version, and the fork fails to compile
+  # without 0.16.0. Everything else the jobs clone is read from
+  # packaging/assets.json by the "Read the release pins" step below.
   ZIG_VERSION: "0.16.0"
-  GHOSTTY_FORK: "LuisAlejandro/ghostty"
-  GHOSTTY_FORK_REF: "fork-main"
-  # Full SHA, compared exactly: a short prefix could collide, and this pin is
-  # what makes a released DMG traceable to a specific terminal build. Move it
-  # whenever the fork gains a commit.
-  GHOSTTY_FORK_COMMIT: "6bbdef76dce3d841bcbacaa3fea7a1bcf5ddce1f"
-  # Mash Programming Skills, whose skills and agents are copied into the app.
-  # The build refuses any other version. Both skills repos now cut releases and
-  # tag them, so the pin is the tag rather than a commit SHA: a tag names a
-  # released, tested state, and a commit only names where a branch happened to
-  # be. The repo is public, so this clones anonymously.
-  SKILLS_VERSION: "0.6.0"
-  SKILLS_REPO: "LuisAlejandro/mash-programming-skills"
-  SKILLS_REF: "0.6.0"
 
 jobs:
   setup:
@@ -48,6 +35,8 @@ jobs:
       version: ${{ steps.get-version.outputs.version }}
       tag: ${{ steps.get-version.outputs.tag }}
       extended: ${{ steps.get-version.outputs.extended }}
+      mac_matrix: ${{ steps.get-version.outputs.mac_matrix }}
+      mac_assets: ${{ steps.get-version.outputs.mac_assets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: inputs.tag == ''
@@ -70,22 +59,67 @@ jobs:
           echo "tag=$TAG" >>"$GITHUB_OUTPUT"
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "extended=$ENABLED" >>"$GITHUB_OUTPUT"
+          # Intel is a released architecture until 2027-09-01, then retires by
+          # date. The build matrix and the publish gate both read this one
+          # value, so they cannot disagree about which Macs a release covers.
+          if [ "$(date -u +%Y%m%d)" -ge 20270901 ]; then
+            printf 'mac_matrix=%s\n' '[{"runner":"macos-26","zig_arch":"aarch64","asset_arch":"arm64","xcode":""}]' >>"$GITHUB_OUTPUT"
+            printf 'mac_assets=%s\n' "Mash-${TAG}-mac-arm64.dmg" >>"$GITHUB_OUTPUT"
+            echo "Intel support has ended; building macOS arm64 only"
+          else
+            printf 'mac_matrix=%s\n' '[{"runner":"macos-26","zig_arch":"aarch64","asset_arch":"arm64","xcode":""},{"runner":"macos-15-intel","zig_arch":"x86_64","asset_arch":"amd64","xcode":"26.3"}]' >>"$GITHUB_OUTPUT"
+            printf 'mac_assets=%s\n' "Mash-${TAG}-mac-arm64.dmg Mash-${TAG}-mac-amd64.dmg" >>"$GITHUB_OUTPUT"
+            echo "building macOS arm64 and amd64"
+          fi
 
   build-macos:
     if: inputs.tag != ''
-    name: Build Mash.dmg
+    # One job, one entry per macOS architecture: signing, notarization and
+    # verification are the same work on both, so they are written once. The
+    # Intel entry leaves the matrix on 2027-09-01 (see setup).
+    name: Build Mash.dmg (${{ matrix.asset_arch }})
     needs: [setup]
-    runs-on: macos-26
-    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.mac_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    # The Intel runner needs about 73 minutes for the build alone and about 15
+    # more to sign, notarize and verify, so 120 left little room and a single
+    # stalled timestamp call consumed the margin and killed the leg mid-work.
+    timeout-minutes: 200
     steps:
       - name: Checkout release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.setup.outputs.tag }}
 
-      # The runner's Xcode is the one input this workflow cannot pin here: the
-      # path and name vary by image, and Ghostty's build is Xcode-sensitive.
-      # Print it so the first failure is diagnosable instead of mysterious.
+      # The manifest is the only place a pin is written. Restating one here is
+      # how 0.5.0 shipped a stale skills pin and died in every build job, so
+      # these come from packaging/assets.json and nowhere else. The values land
+      # in $GITHUB_ENV for the steps below.
+      - name: Read the release pins
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/pins.env"
+          python3 packaging/assets.py export >"$pins"
+          cat "$pins"
+          cat "$pins" >>"$GITHUB_ENV"
+
+      # The Intel image defaults to Xcode 16.4, which cannot install the Metal
+      # Toolchain component Ghostty needs; the arm image already defaults to a
+      # usable one. The matrix names the version, so neither lane depends on an
+      # image default that GitHub may move.
+      - name: Select Xcode
+        if: matrix.xcode != ''
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
+          xcodebuild -version
+
+      # The runner's Xcode is the one input this workflow cannot pin by path:
+      # it varies by image, and Ghostty's build is Xcode-sensitive. Print it so
+      # the first failure is diagnosable instead of mysterious.
       - name: Report the toolchain
         run: |
           sw_vers
@@ -135,7 +169,7 @@ jobs:
           dest="$RUNNER_TEMP/zig-$ZIG_VERSION"
           mkdir -p "$dest"
           curl -fL --retry 3 --max-time 900 -o "$RUNNER_TEMP/zig.tar.xz" \
-            "https://ziglang.org/download/${ZIG_VERSION}/zig-aarch64-macos-${ZIG_VERSION}.tar.xz"
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-${{ matrix.zig_arch }}-macos-${ZIG_VERSION}.tar.xz"
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$dest" --strip-components=1
           echo "MASH_ZIG=$dest/zig" >>"$GITHUB_ENV"
           "$dest/zig" version
@@ -157,23 +191,26 @@ jobs:
           git -C "$dest" log --oneline -1
 
       - name: Clone the pinned skills checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.SKILLS_REPO }}
-          ref: ${{ env.SKILLS_REF }}
-          path: skills
+        run: |
+          set -euo pipefail
+          dest="$GITHUB_WORKSPACE/skills"
+          # A plain clone rather than actions/checkout: the ref comes from
+          # $GITHUB_ENV, which an action input cannot read. The repo is public,
+          # so this needs no credentials.
+          git clone --depth 1 --branch "$SKILLS_REF" \
+            "https://github.com/${SKILLS_REPO}.git" "$dest"
+          echo "MASH_SKILLS_SRC=$dest" >>"$GITHUB_ENV"
 
       - name: Verify the skills version
         run: |
           set -euo pipefail
           # The build pins this exact version and refuses anything else, so fail
           # here rather than deep inside the packaging pipeline.
-          got="$(tr -d '[:space:]' <skills/VERSION)"
+          got="$(tr -d '[:space:]' <"$MASH_SKILLS_SRC/VERSION")"
           [ "$got" = "$SKILLS_VERSION" ] || {
             echo "skills checkout is $got, want $SKILLS_VERSION" >&2
             exit 1
           }
-          echo "MASH_SKILLS_SRC=$GITHUB_WORKSPACE/skills" >>"$GITHUB_ENV"
           echo "skills $got from $SKILLS_REPO@$SKILLS_REF"
 
       # The build refuses to continue without this checkout, and it lives at a
@@ -210,7 +247,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-artifacts
-          cp dist/Mash.dmg "release-artifacts/Mash-${VERSION}-mac-arm64.dmg"
+          cp dist/Mash.dmg "release-artifacts/Mash-${VERSION}-mac-${{ matrix.asset_arch }}.dmg"
           cd release-artifacts
           shasum -a 256 ./*.dmg >checksums-sha256.txt
           cat checksums-sha256.txt
@@ -220,7 +257,9 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-release-artifacts
+          # One artifact per architecture: two matrix legs uploading the same
+          # name is a conflict the upload action refuses outright.
+          name: macos-${{ matrix.asset_arch }}-release-artifacts
           path: release-artifacts/
           retention-days: 7
 
@@ -245,6 +284,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.setup.outputs.tag }}
+
+      - name: Read the release pins
+        run: |
+          set -euo pipefail
+          pins="$RUNNER_TEMP/pins.env"
+          python3 packaging/assets.py export >"$pins"
+          cat "$pins"
+          cat "$pins" >>"$GITHUB_ENV"
 
       # Everything the Linux half needs comes from the distro plus the pinned
       # sources. No Docker, so the artifact is built the way a maintainer builds
@@ -297,15 +344,15 @@ jobs:
           echo "MASH_GHOSTTY_SRC=$dest" >>"$GITHUB_ENV"
 
       - name: Clone the pinned skills checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.SKILLS_REPO }}
-          ref: ${{ env.SKILLS_REF }}
-          path: skills
+        run: |
+          set -euo pipefail
+          dest="$GITHUB_WORKSPACE/skills"
+          git clone --depth 1 --branch "$SKILLS_REF" \
+            "https://github.com/${SKILLS_REPO}.git" "$dest"
+          echo "MASH_SKILLS_SRC=$dest" >>"$GITHUB_ENV"
 
       - name: Build the package
         env:
-          MASH_SKILLS_SRC: ${{ github.workspace }}/skills
           MASH_BUILD_CACHE: ${{ github.workspace }}/.cache
         run: |
           set -euo pipefail
@@ -546,12 +593,24 @@ jobs:
         run: |
           set -euo pipefail
           body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)"
+          # The Mac list follows the assets the release actually carries, so the
+          # notes cannot advertise an Intel DMG after Intel retires.
+          mac_downloads=""
+          mac_verify=""
+          for asset in ${{ needs.setup.outputs.mac_assets }}; do
+            case "$asset" in
+            *-arm64.dmg) label="macOS, Apple silicon" ;;
+            *-amd64.dmg) label="macOS, Intel (supported until 1 September 2027)" ;;
+            *) label="macOS" ;;
+            esac
+            mac_downloads="${mac_downloads}- \`${asset}\` — ${label}. Signed and notarized."$'\n'
+            mac_verify="${mac_verify}spctl --assess --type open --context context:primary-signature -v ${asset}"$'\n'
+          done
           note="
 
           ## Download
 
-          - \`Mash-${VERSION}-mac-arm64.dmg\` — macOS, Apple silicon. Signed and notarized.
-          - \`letsmash-${VERSION}-linux-amd64.deb\` — Ubuntu 24.04, x86_64
+          ${mac_downloads}          - \`letsmash-${VERSION}-linux-amd64.deb\` — Ubuntu 24.04, x86_64
           - \`letsmash-${VERSION}-linux-arm64.deb\` — Ubuntu 24.04, arm64
           - \`checksums-sha256.txt\` — SHA-256 checksums for every file above
 
@@ -591,7 +650,7 @@ jobs:
 
           \`\`\`sh
           shasum -a 256 -c checksums-sha256.txt
-          spctl --assess --type open --context context:primary-signature -v Mash-${VERSION}-mac-arm64.dmg
+          ${mac_verify}
           \`\`\`"
           if printf '%s' "$body" | grep -q '## Download'; then
             echo "download section already present, leaving the notes alone"
@@ -661,7 +720,7 @@ jobs:
           set -euo pipefail
           assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
           printf '%s\n' "$assets"
-          files=(checksums-sha256.txt "Mash-${VERSION}-mac-arm64.dmg" "letsmash-${VERSION}-linux-"{amd64,arm64}.{deb,tar.gz})
+          files=(checksums-sha256.txt ${{ needs.setup.outputs.mac_assets }} "letsmash-${VERSION}-linux-"{amd64,arm64}.{deb,tar.gz})
           if [ "${{ needs.setup.outputs.extended }}" = true ]; then
             files+=("letsmash-${VERSION}-linux-"{amd64,arm64}.rpm "letsmash-${VERSION}-arch-recipe.tar.gz")
           fi
